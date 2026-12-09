@@ -45,6 +45,8 @@ from .model import (
     default_config,
     effective_day_type,
     planned_day_type,
+    room_schedule,
+    schedule_source,
     time_to_minutes,
     validate_config,
 )
@@ -178,11 +180,12 @@ class HeatingControlManager:
     def room_status(self, room: dict[str, Any]) -> dict[str, Any]:
         now = dt_util.now()
         day_type = self.today_day_type()
-        points = room["schedules"].get(day_type, [])
+        points = room_schedule(room, day_type) or []
         current, following = block_at(points, now.hour * 60 + now.minute) if points else (None, None)
         manual = self._manual.get(room["id"])
         return {
             "day_type": day_type,
+            "schedule_from": schedule_source(room, day_type),
             "planned": current["temp"] if current else None,
             "target": self._target.get(room["id"], current["temp"] if current else None),
             "manual": manual["temp"] if manual else None,
@@ -335,7 +338,7 @@ class HeatingControlManager:
         day_type = self.today_day_type()
         changed = False
         for room in self.config["rooms"]:
-            points = room["schedules"].get(day_type)
+            points = room_schedule(room, day_type)
             if not points:
                 continue
             current, _ = block_at(points, minutes)

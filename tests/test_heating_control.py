@@ -20,6 +20,7 @@ from custom_components.heating_control.model import (
     block_at,
     default_config,
     effective_day_type,
+    room_schedule,
     validate_config,
 )
 
@@ -150,6 +151,75 @@ async def test_schedule_and_day_type(hass, freezer, fake):
     await tick(hass, freezer, "2026-12-08 06:00:00+01:00")
     assert hass.states.get("select.heating_control_tagestyp_heute").state == "Büro"
     assert hass.states.get("climate.trv_wz").attributes["temperature"] == 20.0
+
+
+def test_same_as_validation():
+    cfg = default_config()
+    cfg["rooms"] = [room(same_as={"homeoffice": "buero", "abwesend": "abwesend", "gibtsnicht": "buero"})]
+    out = validate_config(cfg)
+    # Selbstverweis und unbekannte Profile fallen still weg
+    assert out["rooms"][0]["same_as"] == {"homeoffice": "buero"}
+    # Eigener Plan bleibt gespeichert, damit „eigener Plan“ ihn zurückbringt
+    assert out["rooms"][0]["schedules"]["homeoffice"][1]["time"] == "06:30"
+    assert room_schedule(out["rooms"][0], "homeoffice") == out["rooms"][0]["schedules"]["buero"]
+
+    # Ketten werden aufgelöst
+    cfg["rooms"] = [room(same_as={"homeoffice": "buero", "abwesend": "homeoffice"})]
+    out = validate_config(cfg)
+    assert room_schedule(out["rooms"][0], "abwesend") == out["rooms"][0]["schedules"]["buero"]
+
+    # Alte Konfiguration ohne Feld
+    cfg["rooms"] = [room()]
+    assert validate_config(cfg)["rooms"][0]["same_as"] == {}
+
+    cfg["rooms"] = [room(same_as={"homeoffice": "buero", "buero": "homeoffice"})]
+    with pytest.raises(ConfigError, match="Kreis"):
+        validate_config(cfg)
+    cfg["rooms"] = [room(same_as=["buero"])]
+    with pytest.raises(ConfigError):
+        validate_config(cfg)
+
+    # Profil gelöscht, auf das verwiesen wird → Raum nutzt wieder den eigenen Plan
+    cfg = default_config()
+    cfg["rooms"] = [room(same_as={"homeoffice": "abwesend"})]
+    cfg["day_types"] = [d for d in cfg["day_types"] if d["id"] != "abwesend"]
+    assert validate_config(cfg)["rooms"][0]["same_as"] == {}
+
+
+async def test_same_as_uses_other_profile_plan(hass, freezer, fake):
+    fake.add_climate("climate.trv_wz")
+    fake.add_climate("climate.trv_bad")
+    bad = room(id="bad", name="Bad", climate_entities=["climate.trv_bad"])
+    entry = await setup(
+        hass,
+        freezer,
+        [room(same_as={"homeoffice": "buero"}), bad],
+        override={"date": "2026-12-07", "day_type": "homeoffice"},
+    )
+    manager = entry.runtime_data
+    # 05:30 Homeoffice: Wohnzimmer läuft nach Büro-Plan, Bad nach eigenem Homeoffice-Plan
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 17.0
+    await tick(hass, freezer, "2026-12-07 06:00:00+01:00")
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 20.0
+    assert hass.states.get("climate.trv_bad").attributes["temperature"] == 17.0
+    status = manager.status()["rooms"]
+    assert status["wohnzimmer"]["day_type"] == "homeoffice"
+    assert status["wohnzimmer"]["schedule_from"] == "buero"
+    assert status["wohnzimmer"]["next_change"] == "08:00"
+    assert status["bad"]["schedule_from"] == "homeoffice"
+
+    # Änderung am Büro-Plan wirkt sofort auch am Homeoffice-Tag
+    cfg = manager.config
+    cfg["rooms"][0]["schedules"]["buero"][1]["temp"] = 22.0
+    await manager.async_save_config(cfg)
+    await hass.async_block_till_done()
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 22.0
+
+    # Zurück auf eigenen Plan: Homeoffice 00:00–06:30 mit 17 °C
+    cfg["rooms"][0]["same_as"] = {}
+    await manager.async_save_config(cfg)
+    await hass.async_block_till_done()
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 17.0
 
 
 async def test_week_select_and_off_switch(hass, freezer, fake):
