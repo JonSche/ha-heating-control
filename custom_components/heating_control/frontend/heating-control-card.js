@@ -264,6 +264,7 @@ class HeatingControlCard extends HTMLElement {
     if (hw.none) return "kein Thermostat zugeordnet";
     if (hw.off) return "Thermostat aus";
     if (!this._draft.enabled) return "pausiert";
+    if (st.window_open) return "Fenster offen";
     if (this._isManual(room)) return st.next_change ? `manuell bis ${st.next_change}` : "manuell bis Mitternacht";
     return st.next_change ? `ab ${st.next_change}: ${fmtT(st.next_temp)}` : "bis Mitternacht";
   }
@@ -586,6 +587,13 @@ class HeatingControlCard extends HTMLElement {
         <div class="srow"><input type="text" placeholder="Neues Profil, z. B. Gäste" maxlength="40" data-keep id="newdt">
           <button class="btn small" data-act="dtadd">Anlegen</button></div>
         <div class="hint">Ein neues Profil startet in jedem Raum als Kopie des heutigen Heizplans.</div>
+        <h4>Fenster</h4>
+        <label class="check"><input type="checkbox" data-act="trvwin" ${d.trv_window_detection ? "checked" : ""}>
+          Eigene Fenstererkennung der Thermostate einschalten (SONOFF TRVZB: erkennt einen Temperatursturz am Heizkörper)</label>
+        <label class="field"><span>Temperatur bei offenem Fenster (°C, nur mit Fensterkontakten)</span>
+          <input type="number" min="4" max="35" step="0.5" value="${esc(d.window_temp ?? 7)}" data-keep data-act="wintemp"></label>
+        <label class="field"><span>Verzögerung, bis ein offenes Fenster zählt (Sekunden)</span>
+          <input type="number" min="0" max="600" step="10" value="${esc(d.window_delay ?? 60)}" data-keep data-act="windelay"></label>
         <h4>Feiertage</h4>
         <label class="field"><span>Arbeitstag-Sensor (Integration „Workday“)</span>
           <select data-keep data-act="workday">${holidayOpts}</select></label>
@@ -597,6 +605,21 @@ class HeatingControlCard extends HTMLElement {
       <button class="sect-toggle" data-act="settings">${open ? "▾" : "▸"} Einstellungen</button>
       ${inner}
     </section>`;
+  }
+
+  _renderWindowSensors(r) {
+    // Nur Kontakte, die sich als Fenster, Tür oder Öffnung melden (plus bereits gewählte)
+    const contacts = this._entities("binary_sensor", (s) =>
+      ["window", "door", "opening", "garage_door"].includes(s.attributes.device_class))
+      .filter((id) => !id.startsWith("binary_sensor.heating_control"));
+    const ids = [...new Set([...(r.window_sensors || []), ...contacts])];
+    if (!ids.length) {
+      return `<div class="field"><span>Fensterkontakte</span><div class="hint">Keine Fenster- oder Türkontakte gefunden. Ohne Kontakte kann die eigene Erkennung der Thermostate genutzt werden (Einstellungen → Fenster).</div></div>`;
+    }
+    const checks = ids.map((id) => `
+      <label class="check"><input type="checkbox" data-act="rwin" data-room="${esc(r.id)}" data-entity="${esc(id)}" ${(r.window_sensors || []).includes(id) ? "checked" : ""}>
+        ${esc(this._friendly(id))}</label>`).join("");
+    return `<div class="field"><span>Fensterkontakte (Raum geht auf Frostschutz, solange ein Fenster offen ist)</span><div class="checks">${checks}</div></div>`;
   }
 
   _renderRoomForm(r) {
@@ -618,6 +641,7 @@ class HeatingControlCard extends HTMLElement {
       <label class="field"><span>Name</span>
         <input type="text" value="${esc(r.name)}" maxlength="40" data-keep data-act="rname" data-room="${esc(r.id)}"></label>
       <div class="field"><span>Heizkörperthermostate</span><div class="checks">${trvs}</div></div>
+      ${this._renderWindowSensors(r)}
       <label class="field"><span>Wandthermostat (Sollwert-Änderung gilt bis zum nächsten Zeitblock)</span>
         <select data-keep data-act="rwall" data-room="${esc(r.id)}">${wallOpts}</select></label>
       <label class="field"><span>Raumtemperatur von</span>
@@ -753,6 +777,23 @@ class HeatingControlCard extends HTMLElement {
         room.temp_sensor = el.value || null;
         room.external_sensor = !!room.temp_sensor;
         this._changed(); return;
+      case "rwin": {
+        const id = el.dataset.entity, cur = room.window_sensors || [];
+        room.window_sensors = el.checked ? [...cur, id] : cur.filter((x) => x !== id);
+        this._changed(); return;
+      }
+      case "trvwin":
+        d.trv_window_detection = el.checked; this._changed(); return;
+      case "wintemp": {
+        const v = Number(el.value);
+        if (Number.isFinite(v) && v >= MIN_T && v <= MAX_T) { d.window_temp = v; this._changed(); }
+        return;
+      }
+      case "windelay": {
+        const v = Math.round(Number(el.value));
+        if (Number.isFinite(v) && v >= 0 && v <= 600) { d.window_delay = v; this._changed(); }
+        return;
+      }
       case "rext":
         room.external_sensor = el.checked; this._changed(); return;
       case "rdel":

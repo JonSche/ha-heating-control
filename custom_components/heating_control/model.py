@@ -15,6 +15,10 @@ MAX_POINTS = 24
 MAX_ROOMS = 50
 MAX_DAY_TYPES = 12
 MAX_PERIODS = 20
+MAX_WINDOW_SENSORS = 10
+DEFAULT_WINDOW_TEMP = 7.0
+DEFAULT_WINDOW_DELAY = 60  # Sekunden, die ein Fenster offen sein muss
+MAX_WINDOW_DELAY = 600
 
 _ID_RE = re.compile(r"^[a-z0-9_]{1,32}$")
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
@@ -122,6 +126,9 @@ def default_config() -> dict[str, Any]:
         "workday_entity": None,
         "override": None,
         "periods": [],
+        "window_temp": DEFAULT_WINDOW_TEMP,
+        "window_delay": DEFAULT_WINDOW_DELAY,
+        "trv_window_detection": False,
         "rooms": [],
     }
 
@@ -287,6 +294,21 @@ def validate_config(raw: Any) -> dict[str, Any]:
 
     periods = validate_periods(raw.get("periods"), id_set)
 
+    try:
+        window_temp = round(float(raw.get("window_temp", DEFAULT_WINDOW_TEMP)) * 2) / 2
+    except (TypeError, ValueError) as err:
+        raise ConfigError("Fenster-Temperatur ist keine Zahl") from err
+    if not MIN_TEMP <= window_temp <= MAX_TEMP:
+        raise ConfigError(
+            f"Fenster-Temperatur muss zwischen {MIN_TEMP:g} und {MAX_TEMP:g} °C liegen"
+        )
+    try:
+        window_delay = int(raw.get("window_delay", DEFAULT_WINDOW_DELAY))
+    except (TypeError, ValueError) as err:
+        raise ConfigError("Fenster-Verzögerung ist keine Zahl") from err
+    if not 0 <= window_delay <= MAX_WINDOW_DELAY:
+        raise ConfigError(f"Fenster-Verzögerung muss zwischen 0 und {MAX_WINDOW_DELAY} Sekunden liegen")
+
     rooms_raw = raw.get("rooms", [])
     if not isinstance(rooms_raw, list) or len(rooms_raw) > MAX_ROOMS:
         raise ConfigError(f"Höchstens {MAX_ROOMS} Räume erlaubt")
@@ -323,6 +345,15 @@ def validate_config(raw: Any) -> dict[str, Any]:
             or not temp_sensor.startswith(("sensor.", "climate."))
         ):
             raise ConfigError(f"{name}: Temperatursensor muss sensor.* oder climate.* sein")
+        window_sensors = item.get("window_sensors") or []
+        if (
+            not isinstance(window_sensors, list)
+            or len(window_sensors) > MAX_WINDOW_SENSORS
+            or not all(
+                isinstance(e, str) and e.startswith("binary_sensor.") for e in window_sensors
+            )
+        ):
+            raise ConfigError(f"{name}: Fensterkontakte müssen binary_sensor-Entitäten sein")
         wall = item.get("wall_thermostat") or None
         if wall is not None and (not isinstance(wall, str) or not wall.startswith("climate.")):
             raise ConfigError(f"{name}: Wandthermostat muss eine climate-Entität sein")
@@ -338,6 +369,7 @@ def validate_config(raw: Any) -> dict[str, Any]:
                 "external_sensor": bool(item.get("external_sensor", temp_sensor is not None)),
                 "schedules": schedules,
                 "same_as": same_as,
+                "window_sensors": list(dict.fromkeys(window_sensors)),
             }
         )
 
@@ -350,6 +382,9 @@ def validate_config(raw: Any) -> dict[str, Any]:
         "workday_entity": workday,
         "override": override,
         "periods": periods,
+        "window_temp": window_temp,
+        "window_delay": window_delay,
+        "trv_window_detection": bool(raw.get("trv_window_detection", False)),
         "rooms": rooms,
     }
 

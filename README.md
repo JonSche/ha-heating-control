@@ -70,6 +70,7 @@ Falls die Karte nach dem Update nicht erscheint: Browser-Cache leeren bzw. App n
 | Sollwert direkt am Heizkörperthermostat gedreht | bleibt bis zum nächsten Zeitblock |
 | Thermostat nicht erreichbar | Sollwert wird bis zu dreimal im Abstand von 90 Sekunden nachgesendet, sonst beim nächsten Blockwechsel |
 | Zeitraum (Urlaub) läuft | Das gewählte Profil (Standard „Abwesend“) gilt in allen Räumen von Beginn bis Ende und überstimmt „Profil heute“ und Feiertage; ab dem Ende gilt wieder der normale Plan |
+| Fensterkontakt eines Raums meldet länger als die Verzögerung (Standard 60 s) „offen“ | Alle Thermostate des Raums bekommen die Fenster-Temperatur (Standard 7 °C). Beim Schließen gilt sofort wieder der manuelle Wert bzw. der Plan, der inzwischen läuft. Ein am Thermostat, Wandthermostat oder in der Karte gesetzter Wert übersteuert das Fenster, bis es erneut geöffnet wird |
 | Schalter **Aktiv** aus | Heating Control sendet nichts mehr; beim Einschalten wird der Plan sofort angewendet |
 
 ## Entitäten
@@ -79,6 +80,11 @@ Falls die Karte nach dem Update nicht erscheint: Browser-Cache leeren bzw. App n
 - `switch.heating_control_aktiv`
 - `sensor.heating_control_<raum>_sollwert` – aktueller Sollwert mit nächster Änderung als Attribute
 - `binary_sensor.heating_control_urlaub` – an, solange ein Zeitraum läuft (Attribute: Beginn, Ende, Profil, kommende Zeiträume)
+
+## Fenster offen
+
+- **Mit Fensterkontakten:** In der Raumansicht unter „Raum-Einstellungen“ die Kontakte (Geräteklasse Fenster, Tür oder Öffnung) ankreuzen. Temperatur und Verzögerung stehen unter „Einstellungen → Fenster“.
+- **Ohne Kontakte:** „Eigene Fenstererkennung der Thermostate einschalten“ stellt bei SONOFF TRVZB den Schalter „Geöffnetes Fenster“ in ZHA ein. Die Erkennung läuft im Thermostat (Temperatursturz), Heating Control sieht sie nicht und greift nicht ein.
 
 ## Aktionen für Automationen
 
