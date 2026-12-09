@@ -57,6 +57,7 @@ class HeatingControlCard extends HTMLElement {
     this._tab = {};           // gewähltes Profil pro Raum (Heizplan)
     this._roomSettings = {};  // Raum-Einstellungen aufgeklappt
     this._settingsOpen = false;
+    this._editing = false;    // Bearbeiten-Modus (Stift in der Kopfleiste der Seite)
     this._pendingManual = {}; // Raum-ID -> Sollwert, der gleich gesendet wird
     this._manualTimer = {};
     this._sig = "";
@@ -68,8 +69,32 @@ class HeatingControlCard extends HTMLElement {
 
   setConfig(config) {
     // history: true → Raumansicht über die Adresse (#raum), Zurück-Taste funktioniert
-    this._config = { title: "Heizung", sections: ALL_SECTIONS, history: false, ...config };
+    // header_settings: true → Einstellungen nicht im Inhalt, sondern über den Stift in der
+    // Kopfleiste der Seite (setzt das Panel über die Eigenschaft „editing“)
+    this._config = { title: "Heizung", sections: ALL_SECTIONS, history: false, header_settings: false, ...config };
     this._render();
+  }
+
+  // Bearbeiten-Modus: Übersicht → allgemeine Einstellungen, Raumansicht → Raum-Einstellungen
+  get editing() { return this._editing; }
+  set editing(v) {
+    v = !!v;
+    if (v === this._editing) return;
+    this._editing = v;
+    this._render();
+    window.scrollTo({ top: 0 });
+  }
+
+  // Für die Kopfleiste der Seite: welcher Raum gerade offen ist (oder null)
+  get currentRoom() {
+    const r = this._view && this._draft ? this._room(this._view) : null;
+    return r ? { id: r.id, name: r.name } : null;
+  }
+
+  _notifyView() {
+    this.dispatchEvent(new CustomEvent("heating-control-view", {
+      detail: { room: this.currentRoom, editing: this._editing }, bubbles: true, composed: true,
+    }));
   }
 
   getCardSize() { return 8; }
@@ -281,17 +306,21 @@ class HeatingControlCard extends HTMLElement {
       }
       return;
     }
+    const hs = this._config.header_settings;
     let body;
     if (this._error) body = `<div class="msg warn">${esc(this._error)}</div>`;
     else if (!this._draft || !this._data) body = `<div class="msg">Lade …</div>`;
-    else if (this._view && this._room(this._view)) body = this._renderRoomView(this._room(this._view));
+    else if (this._view && this._room(this._view)) {
+      const room = this._room(this._view);
+      body = hs && this._editing ? this._renderRoomEdit(room) : this._renderRoomView(room);
+    } else if (hs && this._editing) body = this._renderSettingsPage();
     else {
       const s = this._config.sections || ALL_SECTIONS;
       body = [
         s.includes("today") ? this._renderProfile() : "",
         s.includes("rooms") ? this._renderRooms() : "",
         s.includes("week") ? this._renderWeek() : "",
-        s.includes("settings") ? this._renderSettings() : "",
+        s.includes("settings") && !hs ? this._renderSettings() : "",
       ].join("");
     }
     const title = this._config.title;
@@ -307,6 +336,8 @@ class HeatingControlCard extends HTMLElement {
         ${body}
       </ha-card>`;
     this._bind();
+    const sig = `${this._view || ""}|${this.currentRoom?.name || ""}|${this._editing}`;
+    if (sig !== this._viewSig) { this._viewSig = sig; this._notifyView(); }
   }
 
   _renderSaveState() {
@@ -336,7 +367,7 @@ class HeatingControlCard extends HTMLElement {
 
   _renderRooms() {
     if (!this._draft.rooms.length) {
-      return `<section><h3>Räume</h3><div class="msg">Noch keine Räume. Lege unten unter „Einstellungen“ deinen ersten Raum an.</div></section>`;
+      return `<section><h3>Räume</h3><div class="msg">Noch keine Räume. Lege ${this._config.header_settings ? "über den Stift oben rechts" : "unten unter „Einstellungen“"} deinen ersten Raum an.</div></section>`;
     }
     const tiles = this._draft.rooms.map((room) => this._renderTile(room)).join("");
     return `<section><h3>Räume</h3><div class="grid">${tiles}</div></section>`;
@@ -372,7 +403,9 @@ class HeatingControlCard extends HTMLElement {
     const src = this._src(room, today);
     const profile = `„${esc(this._dtName(today))}“` + (src !== today ? ` wie „${esc(this._dtName(src))}“` : "");
     let status;
-    if (hw.none) status = "Noch kein Thermostat zugeordnet, siehe Raum-Einstellungen unten.";
+    if (hw.none) status = this._config.header_settings
+      ? "Noch kein Thermostat zugeordnet. Über den Stift oben rechts zuordnen."
+      : "Noch kein Thermostat zugeordnet, siehe Raum-Einstellungen unten.";
     else if (hw.off) status = "Alle Thermostate stehen auf Aus und werden nicht angesteuert.";
     else if (!this._draft.enabled) status = "Heating Control ist pausiert.";
     else if (manual) {
@@ -394,10 +427,7 @@ class HeatingControlCard extends HTMLElement {
       </div>`;
     }).join("");
 
-    return `<div class="room-head">
-        <button class="back" data-act="back" aria-label="Zurück zur Übersicht">‹</button>
-        <div class="room-title">${esc(room.name)}</div>
-      </div>
+    return `${this._renderRoomHead(room)}
       <section class="control" style="--accent:${tempColor(target)}">
         <div class="ctl-ist">
           <small>Raumtemperatur</small>
@@ -416,7 +446,20 @@ class HeatingControlCard extends HTMLElement {
       <div class="hint status">${status}</div>
       ${trvs ? `<div class="trvs">${trvs}</div>` : ""}
       ${this._renderEditor(room)}
-      ${this._renderRoomSettings(room)}`;
+      ${this._config.header_settings ? "" : this._renderRoomSettings(room)}`;
+  }
+
+  _renderRoomHead(room) {
+    return `<div class="room-head">
+        <button class="back" data-act="back" aria-label="Zurück zur Übersicht">‹</button>
+        <div class="room-title">${esc(room.name)}</div>
+      </div>`;
+  }
+
+  // Bearbeiten-Modus in der Raumansicht: nur die Raum-Einstellungen
+  _renderRoomEdit(room) {
+    return `${this._renderRoomHead(room)}
+      <section><h3>Raum-Einstellungen</h3>${this._renderRoomForm(room)}</section>`;
   }
 
   _renderEditor(room) {
@@ -507,45 +550,50 @@ class HeatingControlCard extends HTMLElement {
 
   _renderSettings() {
     const open = this._settingsOpen;
-    let inner = "";
-    if (open) {
-      const d = this._draft;
-      const roomList = d.rooms.map((r) => `
-        <div class="srow">
-          <span><b>${esc(r.name)}</b><small>${r.climate_entities.length} Thermostat(e)${r.wall_thermostat ? " · Wandthermostat" : ""}${r.temp_sensor ? " · Sensor" : ""}</small></span>
-          <button class="btn small" data-act="redit" data-room="${esc(r.id)}">Bearbeiten</button>
-        </div>`).join("");
-      const dts = d.day_types.map((t, i) => `
-        <div class="srow">
-          <input type="text" value="${esc(t.name)}" maxlength="40" data-keep data-act="dtname" data-i="${i}">
-          ${d.day_types.length > 1 ? `<button class="del" data-act="dtdel" data-i="${i}" aria-label="löschen">✕</button>` : ""}
-        </div>`).join("");
-      // Nur Sensoren der Integration „Workday“ anbieten (plus den bisher gewählten).
-      const binaries = this._entities("binary_sensor").filter((id) =>
-        id === d.workday_entity || this._hass.entities?.[id]?.platform === "workday");
-      const holidayOpts = `<option value="">– kein Feiertagssensor –</option>` + binaries.map((id) =>
-        `<option value="${esc(id)}" ${id === d.workday_entity ? "selected" : ""}>${esc(this._friendly(id))}</option>`).join("");
-      const holidayType = d.day_types.map((t) =>
-        `<option value="${esc(t.id)}" ${t.id === d.holiday_day_type ? "selected" : ""}>${esc(t.name)}</option>`).join("");
-      inner = `
-        <h4>Räume</h4>${roomList}
-        <div class="srow"><input type="text" placeholder="Neuer Raum, z. B. Wohnzimmer" maxlength="40" data-keep id="newroom">
-          <button class="btn small" data-act="radd">Anlegen</button></div>
-        <h4>Profile</h4>${dts}
-        <div class="srow"><input type="text" placeholder="Neues Profil, z. B. Gäste" maxlength="40" data-keep id="newdt">
-          <button class="btn small" data-act="dtadd">Anlegen</button></div>
-        <div class="hint">Ein neues Profil startet in jedem Raum als Kopie des heutigen Heizplans.</div>
-        <h4>Feiertage</h4>
-        <label class="field"><span>Arbeitstag-Sensor (Integration „Workday“)</span>
-          <select data-keep data-act="workday">${holidayOpts}</select></label>
-        ${binaries.length ? "" : `<div class="hint">Noch kein Workday-Sensor vorhanden. Unter Einstellungen → Geräte &amp; Dienste die Integration „Workday“ hinzufügen (Deutschland, Region z. B. Bayern oder Augsburg).</div>`}
-        <label class="field"><span>An Feiertagen (Mo–Fr) gilt</span>
-          <select data-keep data-act="holidaytype">${holidayType}</select></label>`;
-    }
     return `<section>
       <button class="sect-toggle" data-act="settings">${open ? "▾" : "▸"} Einstellungen</button>
-      ${inner}
+      ${open ? this._renderSettingsForm() : ""}
     </section>`;
+  }
+
+  // Bearbeiten-Modus in der Übersicht: Einstellungen als eigene Seite
+  _renderSettingsPage() {
+    return `<section>${this._renderSettingsForm()}</section>`;
+  }
+
+  _renderSettingsForm() {
+    const d = this._draft;
+    const roomList = d.rooms.map((r) => `
+      <div class="srow">
+        <span><b>${esc(r.name)}</b><small>${r.climate_entities.length} Thermostat(e)${r.wall_thermostat ? " · Wandthermostat" : ""}${r.temp_sensor ? " · Sensor" : ""}</small></span>
+        <button class="btn small" data-act="redit" data-room="${esc(r.id)}">Bearbeiten</button>
+      </div>`).join("");
+    const dts = d.day_types.map((t, i) => `
+      <div class="srow">
+        <input type="text" value="${esc(t.name)}" maxlength="40" data-keep data-act="dtname" data-i="${i}">
+        ${d.day_types.length > 1 ? `<button class="del" data-act="dtdel" data-i="${i}" aria-label="löschen">✕</button>` : ""}
+      </div>`).join("");
+    // Nur Sensoren der Integration „Workday“ anbieten (plus den bisher gewählten).
+    const binaries = this._entities("binary_sensor").filter((id) =>
+      id === d.workday_entity || this._hass.entities?.[id]?.platform === "workday");
+    const holidayOpts = `<option value="">– kein Feiertagssensor –</option>` + binaries.map((id) =>
+      `<option value="${esc(id)}" ${id === d.workday_entity ? "selected" : ""}>${esc(this._friendly(id))}</option>`).join("");
+    const holidayType = d.day_types.map((t) =>
+      `<option value="${esc(t.id)}" ${t.id === d.holiday_day_type ? "selected" : ""}>${esc(t.name)}</option>`).join("");
+    return `
+      <h4>Räume</h4>${roomList}
+      <div class="srow"><input type="text" placeholder="Neuer Raum, z. B. Wohnzimmer" maxlength="40" data-keep id="newroom">
+        <button class="btn small" data-act="radd">Anlegen</button></div>
+      <h4>Profile</h4>${dts}
+      <div class="srow"><input type="text" placeholder="Neues Profil, z. B. Gäste" maxlength="40" data-keep id="newdt">
+        <button class="btn small" data-act="dtadd">Anlegen</button></div>
+      <div class="hint">Ein neues Profil startet in jedem Raum als Kopie des heutigen Heizplans.</div>
+      <h4>Feiertage</h4>
+      <label class="field"><span>Arbeitstag-Sensor (Integration „Workday“)</span>
+        <select data-keep data-act="workday">${holidayOpts}</select></label>
+      ${binaries.length ? "" : `<div class="hint">Noch kein Workday-Sensor vorhanden. Unter Einstellungen → Geräte &amp; Dienste die Integration „Workday“ hinzufügen (Deutschland, Region z. B. Bayern oder Augsburg).</div>`}
+      <label class="field"><span>An Feiertagen (Mo–Fr) gilt</span>
+        <select data-keep data-act="holidaytype">${holidayType}</select></label>`;
   }
 
   _renderRoomForm(r) {
