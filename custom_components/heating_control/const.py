@@ -6,6 +6,9 @@ VERSION = "0.1.0"
 STORAGE_KEY = "heating_control"
 STORAGE_VERSION = 1
 
+# Laufzeitzustand (manuelle Änderungen), damit sie einen Neustart überstehen
+RUNTIME_STORAGE_KEY = "heating_control.runtime"
+
 SIGNAL_UPDATED = "heating_control_updated"
 
 CARD_URL = "/heating_control_static/heating-control-card.js"

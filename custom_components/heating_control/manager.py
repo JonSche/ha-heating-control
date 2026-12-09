@@ -28,6 +28,7 @@ from homeassistant.util import dt as dt_util
 from .const import (
     DOMAIN,
     EXTERNAL_TEMP_REFRESH_MIN,
+    RUNTIME_STORAGE_KEY,
     SIGNAL_UPDATED,
     STORAGE_KEY,
     STORAGE_VERSION,
@@ -67,6 +68,11 @@ class HeatingControlManager:
         self.hass = hass
         self.entry = entry
         self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
+        self._runtime_store: Store[dict[str, Any]] = Store(
+            hass, STORAGE_VERSION, RUNTIME_STORAGE_KEY
+        )
+        # Beim Start geladene manuelle Änderungen, werden beim ersten Auswerten übernommen
+        self._restored: dict[str, Any] = {}
         self.config: dict[str, Any] = default_config()
         self._unsubs: list = []
         self._room_unsubs: list = []
@@ -92,6 +98,9 @@ class HeatingControlManager:
             except ConfigError as err:
                 _LOGGER.error("Gespeicherte Heating Control-Konfiguration ungültig (%s), nutze Standard", err)
                 self.config = default_config()
+        runtime = await self._runtime_store.async_load()
+        if isinstance(runtime, dict) and isinstance(runtime.get("rooms"), dict):
+            self._restored = runtime["rooms"]
         self._unsubs.append(
             async_track_time_change(self.hass, self._async_tick, second=0)
         )
@@ -117,6 +126,7 @@ class HeatingControlManager:
             cancel()
         self._verify.clear()
         self._sync_pending.clear()
+        await self._runtime_store.async_save(self._runtime_data())
 
     # ------------------------------------------------------------------ Abfragen
 
@@ -280,6 +290,30 @@ class HeatingControlManager:
         if cancel:
             cancel()
 
+    # ------------------------------------------------------------------ Laufzeitzustand
+
+    def _runtime_data(self) -> dict[str, Any]:
+        rooms = {}
+        for room_id, manual in self._manual.items():
+            block = self._block.get(room_id)
+            if block is not None:
+                rooms[room_id] = {"block": list(block), "manual": manual}
+        return {"rooms": rooms}
+
+    def _save_runtime(self) -> None:
+        """Manuelle Änderungen speichern (verzögert, beim Beenden von HA sofort)."""
+        self._runtime_store.async_delay_save(self._runtime_data, 2)
+
+    def _restore_manual(self, room_id: str, identity: tuple) -> dict[str, Any] | None:
+        """Vor dem Neustart gedrehten Wert zurückholen, wenn derselbe Planblock noch läuft."""
+        saved = self._restored.pop(room_id, None)
+        if not isinstance(saved, dict) or saved.get("block") != list(identity):
+            return None
+        manual = saved.get("manual")
+        if not isinstance(manual, dict) or _as_float(manual.get("temp")) is None:
+            return None
+        return manual
+
     # ------------------------------------------------------------------ Planlogik
 
     async def _async_tick(self, now: datetime) -> None:
@@ -308,13 +342,22 @@ class HeatingControlManager:
             identity = (now.date().isoformat(), day_type, current["time"], current["temp"])
             if not force and self._block.get(room["id"]) == identity:
                 continue
-            # Neuer Block: manuelle Änderung endet hier
             self._block[room["id"]] = identity
-            self._manual.pop(room["id"], None)
             self._cancel_sync(room["id"])
-            await self._async_apply_room(room, current["temp"], include_wall=True)
+            manual = self._restore_manual(room["id"], identity)
+            if manual is not None:
+                # Neustart mitten im Block: der gedrehte Wert gilt weiter
+                self._manual[room["id"]] = manual
+                await self._async_apply_room(room, float(manual["temp"]), include_wall=True)
+            else:
+                # Neuer Block: manuelle Änderung endet hier
+                self._manual.pop(room["id"], None)
+                await self._async_apply_room(room, current["temp"], include_wall=True)
             changed = True
+        # Gespeicherte Werte gelten nur für den ersten Durchlauf nach dem Start
+        self._restored.clear()
         if changed:
+            self._save_runtime()
             async_dispatcher_send(self.hass, SIGNAL_UPDATED)
         return changed
 
@@ -484,6 +527,7 @@ class HeatingControlManager:
         _LOGGER.debug("Manueller Sollwert %.1f am Wandthermostat in %s", new_temp, room["name"])
         self._cancel_sync(room["id"])
         self._manual[room["id"]] = {"temp": new_temp, "since": dt_util.utcnow().isoformat()}
+        self._save_runtime()
         await self._async_apply_room(room, new_temp, include_wall=False)
         async_dispatcher_send(self.hass, SIGNAL_UPDATED)
 
@@ -549,6 +593,7 @@ class HeatingControlManager:
             async_dispatcher_send(self.hass, SIGNAL_UPDATED)
 
         self._sync_pending[room_id] = async_call_later(self.hass, TRV_SYNC_DELAY_S, _sync)
+        self._save_runtime()
         async_dispatcher_send(self.hass, SIGNAL_UPDATED)
 
     async def async_set_manual(self, room_id: str, temp: float) -> None:
@@ -559,6 +604,7 @@ class HeatingControlManager:
         temp = round(float(temp) * 2) / 2
         self._cancel_sync(room_id)
         self._manual[room_id] = {"temp": temp, "since": dt_util.utcnow().isoformat()}
+        self._save_runtime()
         await self._async_apply_room(room, temp, include_wall=True)
         async_dispatcher_send(self.hass, SIGNAL_UPDATED)
 

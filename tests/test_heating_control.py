@@ -335,6 +335,47 @@ async def test_trv_plan_change_and_reconnect_are_not_manual(hass, freezer, fake)
     assert fake.temps("climate.wz_links") == []
 
 
+async def test_manual_value_survives_restart_until_next_block(hass, freezer, fake):
+    for entity_id in TWO_TRVS:
+        fake.add_climate(entity_id)
+    entry = await setup(hass, freezer, [room(climate_entities=TWO_TRVS)])
+    await tick(hass, freezer, "2026-12-07 05:40:00+01:00")
+    turn(hass, "climate.wz_links", 24.0)
+    await hass.async_block_till_done()
+    await tick(hass, freezer, "2026-12-07 05:40:05+01:00")
+    assert hass.states.get("climate.wz_rechts").attributes["temperature"] == 24.0
+
+    # Neustart mitten im Block: der gedrehte Wert bleibt
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    await tick(hass, freezer, "2026-12-07 05:45:00+01:00")
+    assert [hass.states.get(e).attributes["temperature"] for e in TWO_TRVS] == [24.0, 24.0]
+    sensor = hass.states.get("sensor.heating_control_wohnzimmer_sollwert")
+    assert sensor.attributes["manuell"] == 24.0
+    assert float(sensor.state) == 24.0
+
+    # Nächster Planpunkt beendet ihn wie gewohnt
+    await tick(hass, freezer, "2026-12-07 06:00:00+01:00")
+    assert [hass.states.get(e).attributes["temperature"] for e in TWO_TRVS] == [20.0, 20.0]
+    assert hass.states.get("sensor.heating_control_wohnzimmer_sollwert").attributes["manuell"] is None
+
+    # Neustart nach dem Planpunkt holt keinen alten Wert zurück
+    turn(hass, "climate.wz_links", 23.0)
+    await hass.async_block_till_done()
+    await tick(hass, freezer, "2026-12-07 06:00:05+01:00")
+    freezer.move_to("2026-12-07 06:20:00+01:00")
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    # 06:20 liegt noch im selben Block: 23 °C bleibt
+    assert hass.states.get("sensor.heating_control_wohnzimmer_sollwert").attributes["manuell"] == 23.0
+    freezer.move_to("2026-12-07 08:10:00+01:00")
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    # 08:00 kam ein neuer Planpunkt (17 °C), der gedrehte Wert ist verfallen
+    assert [hass.states.get(e).attributes["temperature"] for e in TWO_TRVS] == [17.0, 17.0]
+    assert hass.states.get("sensor.heating_control_wohnzimmer_sollwert").attributes["manuell"] is None
+
+
 async def test_trv_sync_cancelled_by_new_block(hass, freezer, fake):
     for entity_id in TWO_TRVS:
         fake.add_climate(entity_id)
