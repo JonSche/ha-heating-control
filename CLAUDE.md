@@ -11,8 +11,8 @@ Repo: https://github.com/JonSche/ha-heating-control, Domain `heating_control`, K
 ## Aufbau
 
 - `custom_components/heating_control/model.py` – reine Logik ohne HA: Validierung, Tagestyp-Auflösung, Schaltpunkte
-- `manager.py` – Speicherung (`.storage/heizplan`), Minuten-Tick, Anwenden der Sollwerte, Nachsenden verlorener Befehle, Wandthermostat-Sync, externer Sensor → TRVZB (`number.*external_temperature*`, `select.*temperature_sensor*`)
-- `websocket.py` – API für die Karte: `heizplan/get|subscribe|save|set_today|set_manual|reset_manual`
+- `manager.py` – Speicherung (`.storage/heating_control`), Minuten-Tick, Anwenden der Sollwerte, Nachsenden verlorener Befehle, Wandthermostat-Sync, externer Sensor → TRVZB (`number.*external_temperature*`, `select.*temperature_sensor*`)
+- `websocket.py` – API für die Karte: `heating_control/get|subscribe|save|set_today|set_manual|reset_manual`
 - `select.py` (Tagestyp heute, Wochenplan), `switch.py` (Aktiv), `sensor.py` (Sollwert je Raum)
 - `frontend/heating-control-card.js` – Dashboard-Karte, Vanilla-JS ohne Build, wird per `add_extra_js_url` automatisch geladen
 
