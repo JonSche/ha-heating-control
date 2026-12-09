@@ -32,6 +32,8 @@ def async_register_websocket(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_set_today)
     websocket_api.async_register_command(hass, ws_set_manual)
     websocket_api.async_register_command(hass, ws_reset_manual)
+    websocket_api.async_register_command(hass, ws_set_period)
+    websocket_api.async_register_command(hass, ws_clear_period)
 
 
 def _not_loaded(connection, msg) -> None:
@@ -127,4 +129,43 @@ async def ws_reset_manual(hass: HomeAssistant, connection, msg: dict[str, Any]) 
         _not_loaded(connection, msg)
         return
     await manager.async_reset_manual(msg.get("room_id"))
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "heating_control/set_period",
+        vol.Required("start"): str,
+        vol.Required("end"): str,
+        vol.Required("day_type"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_set_period(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
+    manager = _manager(hass)
+    if manager is None:
+        _not_loaded(connection, msg)
+        return
+    try:
+        await manager.async_set_period(msg["start"], msg["end"], msg["day_type"])
+    except ConfigError as err:
+        connection.send_error(msg["id"], "invalid", str(err))
+        return
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): "heating_control/clear_period", vol.Optional("start"): str}
+)
+@websocket_api.async_response
+async def ws_clear_period(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
+    manager = _manager(hass)
+    if manager is None:
+        _not_loaded(connection, msg)
+        return
+    try:
+        await manager.async_clear_period(msg.get("start"))
+    except ConfigError as err:
+        connection.send_error(msg["id"], "invalid", str(err))
+        return
     connection.send_result(msg["id"])

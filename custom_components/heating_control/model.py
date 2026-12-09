@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import copy
 import re
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
@@ -14,6 +14,7 @@ MAX_TEMP = 35.0
 MAX_POINTS = 24
 MAX_ROOMS = 50
 MAX_DAY_TYPES = 12
+MAX_PERIODS = 20
 
 _ID_RE = re.compile(r"^[a-z0-9_]{1,32}$")
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
@@ -63,6 +64,53 @@ class ConfigError(ValueError):
     """Ungültige Konfiguration."""
 
 
+PERIOD_FORMAT = "%Y-%m-%dT%H:%M"
+
+
+def parse_period_time(value: Any, what: str = "Zeitpunkt") -> str:
+    """Normalisiert 'JJJJ-MM-TTTHH:MM' (lokale Zeit) und prüft es."""
+    if not isinstance(value, str):
+        raise ConfigError(f"{what}: Datum und Uhrzeit fehlen")
+    try:
+        return datetime.strptime(value[:16], PERIOD_FORMAT).strftime(PERIOD_FORMAT)
+    except ValueError as err:
+        raise ConfigError(f"{what}: ungültiges Datum oder ungültige Uhrzeit") from err
+
+
+def validate_periods(raw: Any, day_type_ids: set[str]) -> list[dict[str, str]]:
+    """Prüft Zeiträume (Urlaub u. a.). Zeiträume mit unbekanntem Profil entfallen still."""
+    if raw in (None, ""):
+        return []
+    if not isinstance(raw, list) or len(raw) > MAX_PERIODS:
+        raise ConfigError(f"Höchstens {MAX_PERIODS} Zeiträume erlaubt")
+    periods = []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise ConfigError("Ungültiger Zeitraum")
+        start = parse_period_time(item.get("start"), "Beginn")
+        end = parse_period_time(item.get("end"), "Ende")
+        if end <= start:
+            raise ConfigError("Das Ende muss nach dem Beginn liegen")
+        if item.get("day_type") not in day_type_ids:
+            continue
+        periods.append({"start": start, "end": end, "day_type": item["day_type"]})
+    periods.sort(key=lambda p: p["start"])
+    for before, after in zip(periods, periods[1:]):
+        if after["start"] < before["end"]:
+            raise ConfigError("Zeiträume dürfen sich nicht überschneiden")
+    return periods
+
+
+def active_period(cfg: dict[str, Any], now: str | None) -> dict[str, str] | None:
+    """Zeitraum, der zu `now` ('JJJJ-MM-TTTHH:MM', lokal) läuft."""
+    if now is None:
+        return None
+    for period in cfg.get("periods") or []:
+        if period["start"] <= now < period["end"]:
+            return period
+    return None
+
+
 def default_config() -> dict[str, Any]:
     """Startkonfiguration ohne Räume."""
     return {
@@ -73,6 +121,7 @@ def default_config() -> dict[str, Any]:
         "holiday_day_type": "wochenende",
         "workday_entity": None,
         "override": None,
+        "periods": [],
         "rooms": [],
     }
 
@@ -236,6 +285,8 @@ def validate_config(raw: Any) -> dict[str, Any]:
             except ValueError:
                 override = None
 
+    periods = validate_periods(raw.get("periods"), id_set)
+
     rooms_raw = raw.get("rooms", [])
     if not isinstance(rooms_raw, list) or len(rooms_raw) > MAX_ROOMS:
         raise ConfigError(f"Höchstens {MAX_ROOMS} Räume erlaubt")
@@ -298,6 +349,7 @@ def validate_config(raw: Any) -> dict[str, Any]:
         "holiday_day_type": holiday,
         "workday_entity": workday,
         "override": override,
+        "periods": periods,
         "rooms": rooms,
     }
 
@@ -320,12 +372,29 @@ def planned_day_type(
     return planned, False
 
 
-def effective_day_type(cfg: dict[str, Any], day: date, workday_on: bool | None) -> str:
-    """Tagestyp, der heute tatsächlich gilt."""
+def resolve_day_type(
+    cfg: dict[str, Any], day: date, workday_on: bool | None, now: str | None = None
+) -> tuple[str, str]:
+    """Tagestyp, der gerade gilt, und der Grund dafür.
+
+    Rangfolge: Zeitraum (Urlaub) vor „nur heute“ vor Feiertag vor Wochenplan.
+    Grund: "period", "override", "holiday" oder "week". `now` ist 'JJJJ-MM-TTTHH:MM'.
+    """
+    period = active_period(cfg, now)
+    if period:
+        return period["day_type"], "period"
     override = cfg.get("override")
     if override and override.get("date") == day.isoformat():
-        return override["day_type"]
-    return planned_day_type(cfg, day, workday_on)[0]
+        return override["day_type"], "override"
+    planned, holiday = planned_day_type(cfg, day, workday_on)
+    return planned, "holiday" if holiday else "week"
+
+
+def effective_day_type(
+    cfg: dict[str, Any], day: date, workday_on: bool | None, now: str | None = None
+) -> str:
+    """Tagestyp, der heute tatsächlich gilt."""
+    return resolve_day_type(cfg, day, workday_on, now)[0]
 
 
 def block_at(

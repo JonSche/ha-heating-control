@@ -4,13 +4,18 @@ from __future__ import annotations
 
 import hashlib
 import logging
+from datetime import datetime
 from pathlib import Path
+
+import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util import dt as dt_util
 
 from .const import (
     CARD_URL,
@@ -23,11 +28,12 @@ from .const import (
     VERSION,
 )
 from .manager import HeatingControlManager
+from .model import PERIOD_FORMAT, ConfigError
 from .websocket import async_register_websocket
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = [Platform.SELECT, Platform.SENSOR, Platform.SWITCH]
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.SELECT, Platform.SENSOR, Platform.SWITCH]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -47,8 +53,66 @@ def _frontend_version() -> str:
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Websocket-API und Dashboard-Karte einmalig registrieren."""
     async_register_websocket(hass)
+    _async_register_services(hass)
     await _async_register_card(hass)
     return True
+
+
+def _local_key(value: datetime) -> str:
+    """Zeitpunkt aus einem Dienstaufruf als lokale 'JJJJ-MM-TTTHH:MM'."""
+    if value.tzinfo is not None:
+        value = dt_util.as_local(value)
+    return value.strftime(PERIOD_FORMAT)
+
+
+def _async_register_services(hass: HomeAssistant) -> None:
+    """Dienste für Automationen: Zeitraum setzen und löschen."""
+
+    def _manager_or_raise() -> HeatingControlManager:
+        manager = get_manager(hass)
+        if manager is None:
+            raise ServiceValidationError("Heating Control ist nicht eingerichtet")
+        return manager
+
+    async def set_period(call: ServiceCall) -> None:
+        manager = _manager_or_raise()
+        name = call.data.get("profile") or "Abwesend"
+        day_type = manager.day_type_id(name)
+        if day_type is None:
+            raise ServiceValidationError(f"Unbekanntes Profil: {name}")
+        try:
+            await manager.async_set_period(
+                _local_key(call.data["start"]), _local_key(call.data["end"]), day_type
+            )
+        except ConfigError as err:
+            raise ServiceValidationError(str(err)) from err
+
+    async def clear_period(call: ServiceCall) -> None:
+        manager = _manager_or_raise()
+        start = call.data.get("start")
+        try:
+            await manager.async_clear_period(_local_key(start) if start else None)
+        except ConfigError as err:
+            raise ServiceValidationError(str(err)) from err
+
+    hass.services.async_register(
+        DOMAIN,
+        "set_period",
+        set_period,
+        schema=vol.Schema(
+            {
+                vol.Required("start"): cv.datetime,
+                vol.Required("end"): cv.datetime,
+                vol.Optional("profile"): cv.string,
+            }
+        ),
+    )
+    hass.services.async_register(
+        DOMAIN,
+        "clear_period",
+        clear_period,
+        schema=vol.Schema({vol.Optional("start"): cv.datetime}),
+    )
 
 
 async def _async_register_card(hass: HomeAssistant) -> None:

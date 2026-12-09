@@ -18,6 +18,14 @@ const toMin = (t) => { const [h, m] = t.split(":").map(Number); return h * 60 + 
 const num = (v) => (v == null || Number.isNaN(Number(v)) ? null : Number(v));
 const fmtN = (v) => (num(v) == null ? "–" : Number(v).toFixed(1).replace(".", ","));
 const fmtT = (v) => (num(v) == null ? "–" : `${fmtN(v)} °`);
+const pad2 = (n) => String(n).padStart(2, "0");
+// Zeitpunkt als „JJJJ-MM-TTTHH:MM“ (lokal), das Format von <input type="datetime-local"> und des Servers
+const localKey = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+const fmtWhen = (key) => {
+  const d = new Date(key);
+  if (Number.isNaN(d.getTime())) return key;
+  return `${["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"][d.getDay()]} ${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}., ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+};
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const slug = (name, taken) => {
   let base = name.toLowerCase()
@@ -58,6 +66,7 @@ class HeatingControlCard extends HTMLElement {
     this._roomSettings = {};  // Raum-Einstellungen aufgeklappt
     this._settingsOpen = false;
     this._editing = false;    // Bearbeiten-Modus (Stift in der Kopfleiste der Seite)
+    this._periodForm = null;  // Formular „Zeitraum planen“ (null = zu)
     this._pendingManual = {}; // Raum-ID -> Sollwert, der gleich gesendet wird
     this._manualTimer = {};
     this._sig = "";
@@ -353,16 +362,58 @@ class HeatingControlCard extends HTMLElement {
 
   _renderProfile() {
     const st = this._data.status;
-    const chips = this._draft.day_types.map((d) => `
-      <button class="seg-btn ${d.id === st.today ? "on" : ""}" data-act="today" data-id="${esc(d.id)}">${esc(d.name)}</button>`).join("");
-    let hint = `${WEEKDAY_LABELS[st.weekday]} · laut Wochenplan: ${esc(this._dtName(st.planned))}`;
-    if (st.holiday) hint += " (Feiertag)";
-    if (st.override_active) hint += ` · gilt bis Mitternacht · <a href="#" data-act="today" data-id="${esc(st.planned)}">zurück zum Wochenplan</a>`;
+    const period = st.period;
+    const upcoming = (st.periods || []).filter((p) => !period || p.start !== period.start);
+    let main;
+    if (period) {
+      // Ein laufender Zeitraum überstimmt „Profil heute“, daher keine Profilwahl
+      main = `<div class="banner">
+        <div><strong>${esc(this._dtName(period.day_type))}</strong> bis ${esc(fmtWhen(period.end))}</div>
+        <button class="btn small" data-act="perclear">Zeitraum beenden</button></div>`;
+    } else {
+      const chips = this._draft.day_types.map((d) => `
+        <button class="seg-btn ${d.id === st.today ? "on" : ""}" data-act="today" data-id="${esc(d.id)}">${esc(d.name)}</button>`).join("");
+      let hint = `${WEEKDAY_LABELS[st.weekday]} · laut Wochenplan: ${esc(this._dtName(st.planned))}`;
+      if (st.holiday) hint += " (Feiertag)";
+      if (st.override_active) hint += ` · gilt bis Mitternacht · <a href="#" data-act="today" data-id="${esc(st.planned)}">zurück zum Wochenplan</a>`;
+      main = `<div class="segmented">${chips}</div><div class="hint">${hint}</div>`;
+    }
+    const list = upcoming.length ? `<ul class="periods">${upcoming.map((p) => `
+      <li><span>${esc(this._dtName(p.day_type))}: ${esc(fmtWhen(p.start))} bis ${esc(fmtWhen(p.end))}</span>
+        <button class="btn small" data-act="perclear" data-start="${esc(p.start)}" aria-label="Zeitraum löschen">Löschen</button></li>`).join("")}</ul>` : "";
     return `<section>
       <h3>Profil heute</h3>
-      <div class="segmented">${chips}</div>
-      <div class="hint">${hint}</div>
+      ${main}
+      ${list}
+      ${this._renderPeriodForm()}
     </section>`;
+  }
+
+  _periodDefaults() {
+    const start = new Date();
+    start.setSeconds(0, 0);
+    const end = new Date(start.getTime() + 7 * 864e5);
+    const away = this._draft.day_types.find((d) => d.id === "abwesend") || this._draft.day_types[0];
+    return { start: localKey(start), end: localKey(end), day_type: away.id };
+  }
+
+  _renderPeriodForm() {
+    const f = this._periodForm;
+    if (!f) return `<div class="actions"><button class="btn small" data-act="peropen">Zeitraum planen (Urlaub)</button></div>`;
+    const opts = this._draft.day_types.map((d) =>
+      `<option value="${esc(d.id)}" ${d.id === f.day_type ? "selected" : ""}>${esc(d.name)}</option>`).join("");
+    return `<div class="rform">
+      <label class="field"><span>Von</span>
+        <input type="datetime-local" value="${esc(f.start)}" data-keep data-act="perstart"></label>
+      <label class="field"><span>Bis (ab dann gilt wieder der normale Plan)</span>
+        <input type="datetime-local" value="${esc(f.end)}" data-keep data-act="perend"></label>
+      <label class="field"><span>Profil</span>
+        <select data-keep data-act="pertype">${opts}</select></label>
+      <div class="actions">
+        <button class="btn small" data-act="persave">Speichern</button>
+        <button class="btn small" data-act="percancel">Abbrechen</button>
+      </div>
+    </div>`;
   }
 
   _renderRooms() {
@@ -654,6 +705,27 @@ class HeatingControlCard extends HTMLElement {
         d.enabled = el.checked; this._changed(); return;
       case "today":
         this._ws({ type: "heating_control/set_today", day_type: el.dataset.id }); return;
+      case "peropen":
+        this._periodForm = this._periodDefaults(); this._render(); return;
+      case "percancel":
+        this._periodForm = null; this._render(); return;
+      case "perstart":
+        this._periodForm.start = el.value; return;
+      case "perend":
+        this._periodForm.end = el.value; return;
+      case "pertype":
+        this._periodForm.day_type = el.value; return;
+      case "persave": {
+        const f = this._periodForm;
+        this._ws({ type: "heating_control/set_period", start: f.start, end: f.end, day_type: f.day_type })
+          .then((ok) => { if (ok) { this._periodForm = null; this._saveState = ""; this._render(); } });
+        return;
+      }
+      case "perclear":
+        this._ws(el.dataset.start
+          ? { type: "heating_control/clear_period", start: el.dataset.start }
+          : { type: "heating_control/clear_period" });
+        return;
       case "open":
         this._openRoom(room.id); return;
       case "back":
@@ -795,6 +867,9 @@ h3 { margin: 0 0 8px; font-size: .85em; font-weight: 500; color: var(--secondary
 h4 { margin: 14px 0 6px; font-weight: 500; }
 .msg { padding: 8px 0; color: var(--secondary-text-color); }
 .msg.warn { color: var(--error-color, #db4437); }
+.banner { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 12px; border-radius:8px; background: color-mix(in srgb, var(--primary-color) 14%, transparent); }
+.periods { list-style:none; margin:8px 0 0; padding:0; }
+.periods li { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:4px 0; font-size:.9em; }
 .hint { font-size: .85em; color: var(--secondary-text-color); margin-top: 6px; line-height: 1.4; }
 a { color: var(--primary-color); }
 button { font: inherit; color: inherit; cursor: pointer; }
