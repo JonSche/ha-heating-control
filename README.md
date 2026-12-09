@@ -85,4 +85,3 @@ pytest
 ```
 
 GitHub Actions führt die Tests bei jedem Pull Request und Push auf `main` aus.
-```
