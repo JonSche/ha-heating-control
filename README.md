@@ -31,6 +31,9 @@ Den Ordner `custom_components/heating_control` nach `config/custom_components/he
 
 Nach dem Hinzufügen der Integration erscheint in der Seitenleiste automatisch der Eintrag **Heizung** (`/heizung`). Dort ist die komplette Bedienung zu finden, ein eigenes Dashboard ist nicht nötig. Wird die Integration gelöscht, verschwindet auch der Eintrag.
 
+- **Übersicht**: oben das **Profil heute** (Büro, Homeoffice, …), darunter eine Kachel je Raum mit Ist- und Solltemperatur. Eine Flamme zeigt, dass gerade geheizt wird, ein rotes Ausrufezeichen ein nicht erreichbares Thermostat. Ein gestrichelter Sollwert ist eine manuelle Änderung.
+- **Raumansicht** (Kachel antippen, Adresse `/heizung#<raum>`): Solltemperatur mit −/+ wärmer oder kälter stellen (gilt bis zum nächsten Zeitblock), Zustand der einzelnen Thermostate, **Heizplan je Profil** und Raum-Einstellungen. Die Zurück-Taste des Browsers bzw. der App führt zur Übersicht.
+
 ## Karte einrichten (optional)
 
 Wer die Heizung zusätzlich in einem eigenen Dashboard haben möchte: Die Karte wird von der Integration automatisch geladen. Dashboard bearbeiten → Karte hinzufügen → **Heating Control** oder per YAML:
@@ -51,9 +54,9 @@ Falls die Karte nach dem Update nicht erscheint: Browser-Cache leeren bzw. App n
 
 ## Erste Schritte
 
-1. Auf der Seite **Heizung** (oder in der Karte) **Einstellungen** aufklappen → Raum anlegen → Heizkörperthermostate ankreuzen
+1. Auf der Seite **Heizung** (oder in der Karte) **Einstellungen** aufklappen → Raum anlegen → in der Raumansicht die Heizkörperthermostate ankreuzen
 2. Optional Wandthermostat und Raumtemperatur-Sensor wählen
-3. Raum in der Liste antippen → pro Tagestyp den Zeitplan anpassen (Änderungen werden automatisch gespeichert)
+3. Raum-Kachel antippen → unter „Heizplan je Profil“ für jedes Profil den Zeitplan anpassen (Änderungen werden automatisch gespeichert)
 4. Wochenplan festlegen, optional Workday-Sensor für Feiertage wählen
 
 ## Verhalten im Detail

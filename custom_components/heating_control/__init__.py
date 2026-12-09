@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from pathlib import Path
 
@@ -32,6 +33,16 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 type HeatingControlConfigEntry = ConfigEntry[HeatingControlManager]
 
+FRONTEND_DIR = Path(__file__).parent / "frontend"
+
+
+def _frontend_version() -> str:
+    """Version plus Prüfsumme der Frontend-Dateien, damit Browser nach jeder Änderung neu laden."""
+    digest = hashlib.sha256()
+    for name in ("heating-control-card.js", "heating-control-panel.js"):
+        digest.update((FRONTEND_DIR / name).read_bytes())
+    return f"{VERSION}-{digest.hexdigest()[:8]}"
+
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Websocket-API und Dashboard-Karte einmalig registrieren."""
@@ -48,14 +59,14 @@ async def _async_register_card(hass: HomeAssistant) -> None:
         from homeassistant.components.frontend import add_extra_js_url
         from homeassistant.components.http import StaticPathConfig
 
-        frontend_dir = Path(__file__).parent / "frontend"
         await hass.http.async_register_static_paths(
             [
-                StaticPathConfig(CARD_URL, str(frontend_dir / "heating-control-card.js"), False),
-                StaticPathConfig(PANEL_URL, str(frontend_dir / "heating-control-panel.js"), False),
+                StaticPathConfig(CARD_URL, str(FRONTEND_DIR / "heating-control-card.js"), False),
+                StaticPathConfig(PANEL_URL, str(FRONTEND_DIR / "heating-control-panel.js"), False),
             ]
         )
-        add_extra_js_url(hass, f"{CARD_URL}?v={VERSION}")
+        version = await hass.async_add_executor_job(_frontend_version)
+        add_extra_js_url(hass, f"{CARD_URL}?v={version}")
     except Exception:  # noqa: BLE001 - die Karte ist optional, die Steuerung läuft trotzdem
         _LOGGER.exception("Heating Control-Karte konnte nicht registriert werden")
 
@@ -69,13 +80,14 @@ async def _async_register_panel(hass: HomeAssistant) -> None:
     if PANEL_URL_PATH in hass.data.get(frontend.DATA_PANELS, {}):
         return
     try:
+        version = await hass.async_add_executor_job(_frontend_version)
         await panel_custom.async_register_panel(
             hass,
             frontend_url_path=PANEL_URL_PATH,
             webcomponent_name=PANEL_COMPONENT,
             sidebar_title=PANEL_TITLE,
             sidebar_icon=PANEL_ICON,
-            module_url=f"{PANEL_URL}?v={VERSION}",
+            module_url=f"{PANEL_URL}?v={version}",
             embed_iframe=False,
             require_admin=False,
             config={},

@@ -88,9 +88,11 @@ def test_validation_rules():
         )
     ]
     out = validate_config(cfg)
-    # sortiert, auf 0,5 gerundet, gleiche Folgewerte zusammengefasst, fehlende Tagestypen ergänzt
+    # sortiert, auf 0,5 gerundet, fehlende Tagestypen ergänzt; gleiche Folgewerte bleiben
+    # erhalten, sonst verschwindet ein gerade hinzugefügter Schaltpunkt in der Karte
     assert out["rooms"][0]["schedules"]["buero"] == [
         {"time": "00:00", "temp": 17.0},
+        {"time": "08:00", "temp": 17.0},
         {"time": "17:00", "temp": 21.0},
     ]
     assert set(out["rooms"][0]["schedules"]) == {"buero", "homeoffice", "wochenende", "abwesend"}

@@ -1,6 +1,8 @@
 // Heating Control: eigene Seite „Heizung“ in der Seitenleiste.
 // Zeigt die Heating Control-Karte bildschirmfüllend, ohne dass ein Dashboard angelegt werden muss.
-import "./heating-control-card.js";
+// Karte mit derselben Versionskennung (?v=…) laden wie die Seite, damit der Browser
+// nach einem Update nicht die alte Karte aus dem Cache nimmt
+await import(new URL(`./heating-control-card.js${new URL(import.meta.url).search}`, import.meta.url).href);
 
 class HeatingControlPanel extends HTMLElement {
   constructor() {
@@ -56,8 +58,9 @@ class HeatingControlPanel extends HTMLElement {
     this._titleEl = root.querySelector(".title");
     this._titleEl.textContent = this._panel?.title || "Heizung";
     this._card = document.createElement("heating-control-card");
-    // Die Seite hat bereits eine Überschrift, deshalb ohne Kartentitel
-    this._card.setConfig({ title: "" });
+    // Die Seite hat bereits eine Überschrift, deshalb ohne Kartentitel;
+    // Raumansicht über #raum in der Adresse, damit die Zurück-Taste funktioniert
+    this._card.setConfig({ title: "", history: true });
     root.querySelector(".content").appendChild(this._card);
   }
 }
