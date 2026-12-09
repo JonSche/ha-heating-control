@@ -33,7 +33,8 @@ Den Ordner `custom_components/heating_control` nach `config/custom_components/he
 Nach dem Hinzufügen der Integration erscheint in der Seitenleiste automatisch der Eintrag **Heizung** (`/heizung`). Dort ist die komplette Bedienung zu finden, ein eigenes Dashboard ist nicht nötig. Wird die Integration gelöscht, verschwindet auch der Eintrag.
 
 - **Übersicht**: oben das **Profil heute** (Büro, Homeoffice, …), darunter eine Kachel je Raum mit Ist- und Solltemperatur. Eine Flamme zeigt, dass gerade geheizt wird, ein rotes Ausrufezeichen ein nicht erreichbares Thermostat. Ein gestrichelter Sollwert ist eine manuelle Änderung.
-- **Raumansicht** (Kachel antippen, Adresse `/heizung#<raum>`): Solltemperatur mit −/+ wärmer oder kälter stellen (gilt bis zum nächsten Zeitblock), Zustand der einzelnen Thermostate, **Heizplan je Profil** und Raum-Einstellungen. Die Zurück-Taste des Browsers bzw. der App führt zur Übersicht.
+- **Raumansicht** (Kachel antippen, Adresse `/heizung#<raum>`): Solltemperatur mit −/+ wärmer oder kälter stellen (gilt bis zum nächsten Zeitblock), Zustand der einzelnen Thermostate, und **Heizplan je Profil**. Die Zurück-Taste des Browsers bzw. der App führt zur Übersicht.
+- **Einstellungen** wie bei HA-Dashboards über den **Stift** oben rechts in der Kopfleiste: in der Übersicht Räume, Profile und Feiertage, in der Raumansicht die Einstellungen dieses Raums (Thermostate, Wandthermostat, Sensor). **Fertig** oder ✕ beendet das Bearbeiten.
 
 ## Karte einrichten (optional)
 
@@ -55,7 +56,7 @@ Falls die Karte nach dem Update nicht erscheint: Browser-Cache leeren bzw. App n
 
 ## Erste Schritte
 
-1. Auf der Seite **Heizung** (oder in der Karte) **Einstellungen** aufklappen → Raum anlegen → in der Raumansicht die Heizkörperthermostate ankreuzen
+1. Auf der Seite **Heizung** oben rechts auf den **Stift** tippen (in einer Dashboard-Karte: **Einstellungen** aufklappen) → Raum anlegen → die Heizkörperthermostate ankreuzen
 2. Optional Wandthermostat und Raumtemperatur-Sensor wählen
 3. Raum-Kachel antippen → unter „Heizplan je Profil“ für jedes Profil den Zeitplan anpassen (Änderungen werden automatisch gespeichert)
 4. Wochenplan festlegen, optional Workday-Sensor für Feiertage wählen

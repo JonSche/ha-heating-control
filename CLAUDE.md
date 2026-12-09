@@ -15,7 +15,7 @@ Repo: https://github.com/JonSche/ha-heating-control, Domain `heating_control`, K
 - `websocket.py` – API für die Karte: `heating_control/get|subscribe|save|set_today|set_manual|reset_manual`
 - `select.py` (Tagestyp heute, Wochenplan), `switch.py` (Aktiv), `sensor.py` (Sollwert je Raum)
 - `frontend/heating-control-card.js` – Dashboard-Karte, Vanilla-JS ohne Build, wird per `add_extra_js_url` automatisch geladen. Zwei Ansichten: Übersicht (Profil heute, Raumkacheln Ist/Soll, Wochenplan, Einstellungen) und Raumansicht (`_view` = Raum-ID: −/+ mit Entprellung `MANUAL_DEBOUNCE_MS`, Heizplan je Profil, Raum-Einstellungen). In der UI heißen Tagestypen „Profile“, im Code/Speicher weiter `day_types`. Mit `history: true` (setzt das Panel) steht der Raum als `#raum-id` in der Adresse
-- `frontend/heating-control-panel.js` – Seitenleisten-Seite `/heizung` (panel_custom), bettet die Karte ein; registriert in `async_setup_entry`, entfernt in `async_remove_entry` (nicht beim Reload)
+- `frontend/heating-control-panel.js` – Seitenleisten-Seite `/heizung` (panel_custom), bettet die Karte ein; registriert in `async_setup_entry`, entfernt in `async_remove_entry` (nicht beim Reload). Setzt `header_settings: true`: Einstellungen nicht im Inhalt, sondern hinter dem Stift in der Kopfleiste (wie HA-Dashboards). Stift → `card.editing = true`; Übersicht zeigt dann allgemeine Einstellungen, Raumansicht die Raum-Einstellungen; die Karte meldet Ansichtswechsel per Event `heating-control-view`. Als normale Dashboard-Karte bleiben die aufklappbaren Einstellungen im Inhalt
 
 ## Verhaltensregeln (bewusst so entschieden)
 
