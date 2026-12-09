@@ -11,7 +11,16 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
-from .const import CARD_URL, DOMAIN, VERSION
+from .const import (
+    CARD_URL,
+    DOMAIN,
+    PANEL_COMPONENT,
+    PANEL_ICON,
+    PANEL_TITLE,
+    PANEL_URL,
+    PANEL_URL_PATH,
+    VERSION,
+)
 from .manager import HeatingControlManager
 from .websocket import async_register_websocket
 
@@ -39,13 +48,48 @@ async def _async_register_card(hass: HomeAssistant) -> None:
         from homeassistant.components.frontend import add_extra_js_url
         from homeassistant.components.http import StaticPathConfig
 
-        path = Path(__file__).parent / "frontend" / "heating-control-card.js"
+        frontend_dir = Path(__file__).parent / "frontend"
         await hass.http.async_register_static_paths(
-            [StaticPathConfig(CARD_URL, str(path), False)]
+            [
+                StaticPathConfig(CARD_URL, str(frontend_dir / "heating-control-card.js"), False),
+                StaticPathConfig(PANEL_URL, str(frontend_dir / "heating-control-panel.js"), False),
+            ]
         )
         add_extra_js_url(hass, f"{CARD_URL}?v={VERSION}")
     except Exception:  # noqa: BLE001 - die Karte ist optional, die Steuerung läuft trotzdem
         _LOGGER.exception("Heating Control-Karte konnte nicht registriert werden")
+
+
+async def _async_register_panel(hass: HomeAssistant) -> None:
+    """Eigene Seite „Heizung“ in der Seitenleiste, ohne dass ein Dashboard angelegt werden muss."""
+    if "frontend" not in hass.config.components:
+        return
+    from homeassistant.components import frontend, panel_custom
+
+    if PANEL_URL_PATH in hass.data.get(frontend.DATA_PANELS, {}):
+        return
+    try:
+        await panel_custom.async_register_panel(
+            hass,
+            frontend_url_path=PANEL_URL_PATH,
+            webcomponent_name=PANEL_COMPONENT,
+            sidebar_title=PANEL_TITLE,
+            sidebar_icon=PANEL_ICON,
+            module_url=f"{PANEL_URL}?v={VERSION}",
+            embed_iframe=False,
+            require_admin=False,
+            config={},
+        )
+    except Exception:  # noqa: BLE001 - die Steuerung läuft auch ohne Seitenleiste
+        _LOGGER.exception("Heating Control-Seite konnte nicht registriert werden")
+
+
+def _async_remove_panel(hass: HomeAssistant) -> None:
+    if "frontend" not in hass.config.components:
+        return
+    from homeassistant.components import frontend
+
+    frontend.async_remove_panel(hass, PANEL_URL_PATH, warn_if_unknown=False)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: HeatingControlConfigEntry) -> bool:
@@ -53,6 +97,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HeatingControlConfigEntr
     await manager.async_start()
     entry.runtime_data = manager
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    await _async_register_panel(hass)
     return True
 
 
@@ -61,6 +106,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: HeatingControlConfigEnt
     if unloaded:
         await entry.runtime_data.async_stop()
     return unloaded
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: HeatingControlConfigEntry) -> None:
+    """Beim Löschen der Integration verschwindet auch die Seite in der Seitenleiste."""
+    _async_remove_panel(hass)
 
 
 def get_manager(hass: HomeAssistant) -> HeatingControlManager | None:

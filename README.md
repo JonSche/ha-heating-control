@@ -20,15 +20,19 @@ Heizpläne pro Raum mit **Tagestypen** für Home Assistant. Ein Montag im Homeof
 
 1. HACS → ⋮ → **Benutzerdefinierte Repositories** → `https://github.com/JonSche/ha-heating-control`, Typ **Integration**
 2. „Heating Control“ herunterladen, Home Assistant neu starten
-3. **Einstellungen → Geräte & Dienste → Integration hinzufügen → Heating Control**
+3. **Einstellungen → Geräte & Dienste → Integration hinzufügen → Heating Control**, danach ist die Seite **Heizung** in der Seitenleiste da
 
 ### Manuell
 
 Den Ordner `custom_components/heating_control` nach `config/custom_components/heating_control` kopieren, neu starten, dann wie oben Schritt 3.
 
-## Karte einrichten
+## Seite „Heizung“ in der Seitenleiste
 
-Die Karte wird von der Integration automatisch geladen. Dashboard bearbeiten → Karte hinzufügen → **Heating Control** oder per YAML:
+Nach dem Hinzufügen der Integration erscheint in der Seitenleiste automatisch der Eintrag **Heizung** (`/heizung`). Dort ist die komplette Bedienung zu finden, ein eigenes Dashboard ist nicht nötig. Wird die Integration gelöscht, verschwindet auch der Eintrag.
+
+## Karte einrichten (optional)
+
+Wer die Heizung zusätzlich in einem eigenen Dashboard haben möchte: Die Karte wird von der Integration automatisch geladen. Dashboard bearbeiten → Karte hinzufügen → **Heating Control** oder per YAML:
 
 ```yaml
 type: custom:heating-control-card
@@ -46,7 +50,7 @@ Falls die Karte nach dem Update nicht erscheint: Browser-Cache leeren bzw. App n
 
 ## Erste Schritte
 
-1. In der Karte **Einstellungen** aufklappen → Raum anlegen → Heizkörperthermostate ankreuzen
+1. Auf der Seite **Heizung** (oder in der Karte) **Einstellungen** aufklappen → Raum anlegen → Heizkörperthermostate ankreuzen
 2. Optional Wandthermostat und Raumtemperatur-Sensor wählen
 3. Raum in der Liste antippen → pro Tagestyp den Zeitplan anpassen (Änderungen werden automatisch gespeichert)
 4. Wochenplan festlegen, optional Workday-Sensor für Feiertage wählen

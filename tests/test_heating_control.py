@@ -335,3 +335,44 @@ async def test_config_survives_restart(hass, freezer, fake):
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
     assert entry.runtime_data.config["rooms"][0]["id"] == "wohnzimmer"
+
+
+async def test_sidebar_panel_registered_once_and_removed(hass, freezer, fake):
+    from unittest.mock import patch
+
+    from homeassistant.components import frontend
+
+    from custom_components.heating_control.const import PANEL_COMPONENT, PANEL_URL_PATH
+
+    hass.config.components.add("frontend")
+    registered: list[dict] = []
+    removed: list[str] = []
+
+    async def fake_register(hass_, **kwargs):
+        registered.append(kwargs)
+        hass_.data.setdefault(frontend.DATA_PANELS, {})[kwargs["frontend_url_path"]] = object()
+
+    def fake_remove(hass_, url_path, warn_if_unknown=True):
+        removed.append(url_path)
+        hass_.data.get(frontend.DATA_PANELS, {}).pop(url_path, None)
+
+    fake.add_climate("climate.trv_wz")
+    with (
+        patch("homeassistant.components.panel_custom.async_register_panel", fake_register),
+        patch("homeassistant.components.frontend.async_remove_panel", fake_remove),
+    ):
+        entry = await setup(hass, freezer, [room()])
+        assert len(registered) == 1
+        assert registered[0]["frontend_url_path"] == PANEL_URL_PATH
+        assert registered[0]["webcomponent_name"] == PANEL_COMPONENT
+        assert registered[0]["sidebar_title"] == "Heizung"
+
+        # Neu laden (z. B. Raum hinzugefügt) registriert die Seite nicht doppelt
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert len(registered) == 1
+        assert removed == []
+
+        await hass.config_entries.async_remove(entry.entry_id)
+        await hass.async_block_till_done()
+        assert removed == [PANEL_URL_PATH]
