@@ -6,6 +6,9 @@ VERSION = "0.1.0"
 STORAGE_KEY = "heating_control"
 STORAGE_VERSION = 1
 
+# Laufzeitzustand (manuelle Änderungen), damit sie einen Neustart überstehen
+RUNTIME_STORAGE_KEY = "heating_control.runtime"
+
 SIGNAL_UPDATED = "heating_control_updated"
 
 CARD_URL = "/heating_control_static/heating-control-card.js"
@@ -27,6 +30,14 @@ EXTERNAL_TEMP_REFRESH_MIN = 30
 # Innerhalb dieser Zeit gilt eine Sollwert-Änderung am Wandthermostat als Echo
 # unseres eigenen Befehls und nicht als manuelle Änderung
 WALL_ECHO_WINDOW_S = 120
+
+# Am Heizkörperthermostat gedrehter Sollwert: so lange warten, bis der Knopf ruht,
+# dann den Wert an die übrigen Thermostate des Raums senden
+TRV_SYNC_DELAY_S = 3
+
+# Innerhalb dieser Zeit gilt eine Sollwert-Meldung eines TRV, die einem von uns
+# gesendeten Wert entspricht, als Echo (keine manuelle Änderung)
+TRV_ECHO_WINDOW_S = 300
 
 WEEKDAY_LABELS = {
     "mon": "Montag",
