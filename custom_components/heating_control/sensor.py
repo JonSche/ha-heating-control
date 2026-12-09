@@ -49,6 +49,7 @@ class RoomTargetSensor(HeatingControlEntity, SensorEntity):
             "tagestyp": self.manager.day_type_name(status["day_type"]),
             "laut_plan": status["planned"],
             "manuell": status["manual"],
+            "fenster_offen": status["window_open"],
             "block_seit": status["block_start"],
             "naechste_aenderung": status["next_change"],
             "naechster_sollwert": status["next_temp"],

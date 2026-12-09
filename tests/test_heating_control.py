@@ -818,3 +818,177 @@ async def test_period_websocket(hass, freezer, fake, hass_ws_client):
     assert (await client.receive_json())["success"]
     await client.send_json_auto_id({"type": "heating_control/clear_period"})
     assert not (await client.receive_json())["success"]  # keiner läuft
+
+
+CONTACT = "binary_sensor.fenster_wz"
+
+
+def contact(hass, state):
+    hass.states.async_set(CONTACT, state, {"device_class": "window"})
+
+
+def test_window_validation():
+    cfg = validate_config(
+        {**default_config(), "rooms": [room(window_sensors=[CONTACT, CONTACT])]}
+    )
+    assert cfg["rooms"][0]["window_sensors"] == [CONTACT]  # ohne Doppelte
+    assert cfg["window_temp"] == 7.0 and cfg["window_delay"] == 60
+    assert cfg["trv_window_detection"] is False
+    with pytest.raises(ConfigError):
+        validate_config({**default_config(), "rooms": [room(window_sensors=["climate.x"])]})
+    with pytest.raises(ConfigError):
+        validate_config({**default_config(), "window_temp": 2})
+    with pytest.raises(ConfigError):
+        validate_config({**default_config(), "window_delay": 601})
+    with pytest.raises(ConfigError):
+        validate_config({**default_config(), "window_delay": "bald"})
+
+
+async def test_window_lowers_after_delay_and_restores(hass, freezer, fake):
+    for entity_id in TWO_TRVS:
+        fake.add_climate(entity_id)
+    contact(hass, "off")
+    await setup(hass, freezer, [room(climate_entities=TWO_TRVS, window_sensors=[CONTACT])])
+    assert [hass.states.get(e).attributes["temperature"] for e in TWO_TRVS] == [17.0, 17.0]
+
+    contact(hass, "on")
+    await hass.async_block_till_done()
+    await tick(hass, freezer, "2026-12-07 05:30:30+01:00")
+    assert [hass.states.get(e).attributes["temperature"] for e in TWO_TRVS] == [17.0, 17.0]  # noch in der Verzögerung
+
+    await tick(hass, freezer, "2026-12-07 05:31:05+01:00")
+    assert [hass.states.get(e).attributes["temperature"] for e in TWO_TRVS] == [7.0, 7.0]
+    sensor = hass.states.get("sensor.heating_control_wohnzimmer_sollwert")
+    assert sensor.state == "7.0" and sensor.attributes["fenster_offen"] is True
+
+    # Planwechsel bei offenem Fenster: es wird nichts gesendet
+    fake.clear()
+    await tick(hass, freezer, "2026-12-07 06:00:00+01:00")
+    assert fake.temps("climate.wz_links") == [] and fake.temps("climate.wz_rechts") == []
+    assert hass.states.get("climate.wz_links").attributes["temperature"] == 7.0
+
+    # Schließen: sofort der Plan, der inzwischen gilt (Büro ab 06:00 = 20 °C)
+    contact(hass, "off")
+    await hass.async_block_till_done()
+    assert [hass.states.get(e).attributes["temperature"] for e in TWO_TRVS] == [20.0, 20.0]
+    sensor = hass.states.get("sensor.heating_control_wohnzimmer_sollwert")
+    assert sensor.attributes["fenster_offen"] is False
+
+
+async def test_short_airing_does_nothing(hass, freezer, fake):
+    fake.add_climate("climate.trv_wz")
+    contact(hass, "off")
+    await setup(hass, freezer, [room(window_sensors=[CONTACT])])
+    fake.clear()
+    contact(hass, "on")
+    await hass.async_block_till_done()
+    await tick(hass, freezer, "2026-12-07 05:30:30+01:00")
+    contact(hass, "off")
+    await hass.async_block_till_done()
+    await tick(hass, freezer, "2026-12-07 05:32:00+01:00")
+    assert fake.calls == []
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 17.0
+
+
+async def test_window_open_at_start_and_restores_manual_value(hass, freezer, fake):
+    fake.add_climate("climate.trv_wz")
+    contact(hass, "on")  # schon offen, wenn die Integration startet: keine Verzögerung
+    entry = await setup(hass, freezer, [room(window_sensors=[CONTACT])])
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 7.0
+
+    # Ein manueller Wert aus der Karte übersteuert das offene Fenster
+    await entry.runtime_data.async_set_manual("wohnzimmer", 22)
+    await hass.async_block_till_done()
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 22.0
+    assert hass.states.get("sensor.heating_control_wohnzimmer_sollwert").attributes["fenster_offen"] is False
+
+    # Bleibt offen: nichts passiert. Erst nach Schließen und erneutem Öffnen gilt das Fenster wieder
+    await tick(hass, freezer, "2026-12-07 05:40:00+01:00")
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 22.0
+    contact(hass, "off")
+    await hass.async_block_till_done()
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 22.0
+    contact(hass, "on")
+    await hass.async_block_till_done()
+    await tick(hass, freezer, "2026-12-07 05:41:10+01:00")
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 7.0
+    # Beim Schließen kommt der manuelle Wert zurück, er gilt ja bis zum nächsten Planblock
+    contact(hass, "off")
+    await hass.async_block_till_done()
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 22.0
+
+
+async def test_turning_trv_during_open_window_overrides_it(hass, freezer, fake):
+    for entity_id in TWO_TRVS:
+        fake.add_climate(entity_id)
+    contact(hass, "off")
+    await setup(hass, freezer, [room(climate_entities=TWO_TRVS, window_sensors=[CONTACT])])
+    contact(hass, "on")
+    await hass.async_block_till_done()
+    await tick(hass, freezer, "2026-12-07 05:31:05+01:00")
+    assert [hass.states.get(e).attributes["temperature"] for e in TWO_TRVS] == [7.0, 7.0]
+
+    turn(hass, "climate.wz_links", 21.0)
+    await hass.async_block_till_done()
+    await tick(hass, freezer, "2026-12-07 05:31:10+01:00")
+    assert [hass.states.get(e).attributes["temperature"] for e in TWO_TRVS] == [21.0, 21.0]
+    assert hass.states.get("sensor.heating_control_wohnzimmer_sollwert").attributes["fenster_offen"] is False
+
+
+async def test_window_settings_used(hass, freezer, fake):
+    fake.add_climate("climate.trv_wz")
+    contact(hass, "off")
+    await setup(
+        hass, freezer, [room(window_sensors=[CONTACT])], window_temp=10, window_delay=0
+    )
+    contact(hass, "on")
+    await hass.async_block_till_done()  # ohne Verzögerung sofort
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 10.0
+
+
+async def test_trv_window_detection_switch_turned_on(hass, freezer, fake):
+    from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+    owner = MockConfigEntry(domain="zha")
+    owner.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=owner.entry_id, identifiers={("zha", "trv1")}, name="TRVZB"
+    )
+    ent_reg = er.async_get(hass)
+    climate = ent_reg.async_get_or_create(
+        "climate", "zha", "trv1-climate", device_id=device.id, suggested_object_id="trv_buero"
+    )
+    switch = ent_reg.async_get_or_create(
+        "switch",
+        "zha",
+        "trv1-open_window",
+        device_id=device.id,
+        suggested_object_id="trv_buero_geoffnetes_fenster",
+        translation_key="open_window",
+    )
+    other = ent_reg.async_get_or_create(
+        "switch", "zha", "trv1-child_lock", device_id=device.id, suggested_object_id="trv_buero_kindersicherung"
+    )
+    fake.add_climate(climate.entity_id)
+    hass.states.async_set(switch.entity_id, "off")
+    hass.states.async_set(other.entity_id, "off")
+    turned_on: list[str] = []
+
+    async def turn_on(call):
+        turned_on.append(call.data["entity_id"])
+        hass.states.async_set(call.data["entity_id"], "on")
+
+    # Aus: nichts wird angefasst
+    await setup(hass, freezer, [room(climate_entities=[climate.entity_id])])
+    assert turned_on == []
+    # Erst nach dem Laden der switch-Plattform, die den Dienst sonst überschreibt
+    hass.services.async_register("switch", "turn_on", turn_on)
+
+    # An: nur der Fenster-Schalter dieses TRV wird eingeschaltet
+    cfg = dict(hass.config_entries.async_entries(DOMAIN)[0].runtime_data.config)
+    cfg["trv_window_detection"] = True
+    manager = hass.config_entries.async_entries(DOMAIN)[0].runtime_data
+    await manager.async_save_config(cfg)
+    await manager.async_evaluate(force=True)
+    await hass.async_block_till_done()
+    assert turned_on == [switch.entity_id]

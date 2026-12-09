@@ -33,7 +33,8 @@ Den Ordner `custom_components/heating_control` nach `config/custom_components/he
 Nach dem Hinzufügen der Integration erscheint in der Seitenleiste automatisch der Eintrag **Heizung** (`/heizung`). Dort ist die komplette Bedienung zu finden, ein eigenes Dashboard ist nicht nötig. Wird die Integration gelöscht, verschwindet auch der Eintrag.
 
 - **Übersicht**: oben das **Profil heute** (Büro, Homeoffice, …), darunter eine Kachel je Raum mit Ist- und Solltemperatur. Eine Flamme zeigt, dass gerade geheizt wird, ein rotes Ausrufezeichen ein nicht erreichbares Thermostat. Ein gestrichelter Sollwert ist eine manuelle Änderung.
-- **Raumansicht** (Kachel antippen, Adresse `/heizung#<raum>`): Solltemperatur mit −/+ wärmer oder kälter stellen (gilt bis zum nächsten Zeitblock), Zustand der einzelnen Thermostate, **Heizplan je Profil** und Raum-Einstellungen. Die Zurück-Taste des Browsers bzw. der App führt zur Übersicht.
+- **Raumansicht** (Kachel antippen, Adresse `/heizung#<raum>`): Solltemperatur mit −/+ wärmer oder kälter stellen (gilt bis zum nächsten Zeitblock), Zustand der einzelnen Thermostate, und **Heizplan je Profil**. Die Zurück-Taste des Browsers bzw. der App führt zur Übersicht.
+- **Einstellungen** wie bei HA-Dashboards über den **Stift** oben rechts in der Kopfleiste: in der Übersicht Räume, Profile und Feiertage, in der Raumansicht die Einstellungen dieses Raums (Thermostate, Wandthermostat, Sensor). **Fertig** oder ✕ beendet das Bearbeiten.
 
 ## Karte einrichten (optional)
 
@@ -55,7 +56,7 @@ Falls die Karte nach dem Update nicht erscheint: Browser-Cache leeren bzw. App n
 
 ## Erste Schritte
 
-1. Auf der Seite **Heizung** (oder in der Karte) **Einstellungen** aufklappen → Raum anlegen → in der Raumansicht die Heizkörperthermostate ankreuzen
+1. Auf der Seite **Heizung** oben rechts auf den **Stift** tippen (in einer Dashboard-Karte: Stift in der Kopfzeile der Karte) → Raum anlegen → die Heizkörperthermostate ankreuzen
 2. Optional Wandthermostat und Raumtemperatur-Sensor wählen
 3. Raum-Kachel antippen → unter „Heizplan je Profil“ für jedes Profil den Zeitplan anpassen (Änderungen werden automatisch gespeichert)
 4. Wochenplan festlegen, optional Workday-Sensor für Feiertage wählen
@@ -70,6 +71,7 @@ Falls die Karte nach dem Update nicht erscheint: Browser-Cache leeren bzw. App n
 | Sollwert direkt am Heizkörperthermostat gedreht | bleibt bis zum nächsten Zeitblock |
 | Thermostat nicht erreichbar | Sollwert wird bis zu dreimal im Abstand von 90 Sekunden nachgesendet, sonst beim nächsten Blockwechsel |
 | Zeitraum (Urlaub) läuft | Das gewählte Profil (Standard „Abwesend“) gilt in allen Räumen von Beginn bis Ende und überstimmt „Profil heute“ und Feiertage; ab dem Ende gilt wieder der normale Plan |
+| Fensterkontakt eines Raums meldet länger als die Verzögerung (Standard 60 s) „offen“ | Alle Thermostate des Raums bekommen die Fenster-Temperatur (Standard 7 °C). Beim Schließen gilt sofort wieder der manuelle Wert bzw. der Plan, der inzwischen läuft. Ein am Thermostat, Wandthermostat oder in der Karte gesetzter Wert übersteuert das Fenster, bis es erneut geöffnet wird |
 | Schalter **Aktiv** aus | Heating Control sendet nichts mehr; beim Einschalten wird der Plan sofort angewendet |
 
 ## Entitäten
@@ -79,6 +81,11 @@ Falls die Karte nach dem Update nicht erscheint: Browser-Cache leeren bzw. App n
 - `switch.heating_control_aktiv`
 - `sensor.heating_control_<raum>_sollwert` – aktueller Sollwert mit nächster Änderung als Attribute
 - `binary_sensor.heating_control_urlaub` – an, solange ein Zeitraum läuft (Attribute: Beginn, Ende, Profil, kommende Zeiträume)
+
+## Fenster offen
+
+- **Mit Fensterkontakten:** In der Raumansicht über den Stift die Kontakte (Geräteklasse Fenster, Tür oder Öffnung) ankreuzen. Temperatur und Verzögerung stehen unter „Einstellungen → Fenster“.
+- **Ohne Kontakte:** „Eigene Fenstererkennung der Thermostate einschalten“ stellt bei SONOFF TRVZB den Schalter „Geöffnetes Fenster“ in ZHA ein. Die Erkennung läuft im Thermostat (Temperatursturz), Heating Control sieht sie nicht und greift nicht ein.
 
 ## Aktionen für Automationen
 

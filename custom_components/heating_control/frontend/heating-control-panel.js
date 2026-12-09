@@ -1,68 +1,102 @@
-// Heating Control: eigene Seite „Heizung“ in der Seitenleiste.
-// Zeigt die Heating Control-Karte bildschirmfüllend, ohne dass ein Dashboard angelegt werden muss.
-// Karte mit derselben Versionskennung (?v=…) laden wie die Seite, damit der Browser
-// nach einem Update nicht die alte Karte aus dem Cache nimmt
-await import(new URL(`./heating-control-card.js${new URL(import.meta.url).search}`, import.meta.url).href);
+// Heating Control: eigene Seite „Heizung“ in der Seitenleiste, aufgebaut wie eine HA-Seite:
+// Kopfleiste mit Menü bzw. Zurück-Pfeil, Titel und Stift (Bearbeiten), darunter die Karte.
+// Karte und Bibliotheken mit derselben Versionskennung (?v=…) laden wie die Seite, damit der
+// Browser nach einem Update nicht alte Dateien aus dem Cache nimmt.
+const VERSION_QUERY = new URL(import.meta.url).search;
+await import(new URL(`./heating-control-card.js${VERSION_QUERY}`, import.meta.url).href);
+const { LitElement, html, css, nothing, mdiPencil, mdiClose } =
+  await import(new URL(`./heating-control-vendor.js${VERSION_QUERY}`, import.meta.url).href);
 
-class HeatingControlPanel extends HTMLElement {
+class HeatingControlPanel extends LitElement {
+  // Lit übernimmt auch Werte, die HA vor dem Registrieren des Elements gesetzt hat
+  static properties = {
+    hass: { attribute: false },
+    narrow: { type: Boolean },
+    panel: { attribute: false },
+    route: { attribute: false },
+    _room: { state: true },
+    _editing: { state: true },
+  };
+
   constructor() {
     super();
-    this.attachShadow({ mode: "open" });
-    this._card = null;
+    this._room = null;
+    this._editing = false;
   }
 
-  set hass(hass) {
-    this._hass = hass;
-    this._ensure();
-    if (this._menu) this._menu.hass = hass;
-    if (this._card) this._card.hass = hass;
+  firstUpdated() {
+    this._card = this.renderRoot.querySelector("heating-control-card");
+    // Raumansicht über #raum in der Adresse, damit die Zurück-Taste funktioniert;
+    // Kopfzeile und Stift übernimmt diese Seite
+    this._card.setConfig({ title: "", history: true, header_settings: true });
+    this._card.hass = this.hass;
   }
 
-  set narrow(narrow) {
-    this._narrow = narrow;
-    if (this._menu) this._menu.narrow = narrow;
+  updated(changed) {
+    if (changed.has("hass") && this._card) this._card.hass = this.hass;
   }
 
-  set panel(panel) {
-    this._panel = panel;
-    if (this._titleEl) this._titleEl.textContent = panel?.title || "Heizung";
+  _onView(e) {
+    this._room = e.detail.room;
+    this._editing = e.detail.editing;
   }
 
-  set route(_route) {}
+  _setEditing(on) {
+    if (this._card) this._card.editing = on;
+  }
 
-  _ensure() {
-    if (this._card) return;
-    const root = this.shadowRoot;
-    root.innerHTML = `
-      <style>
-        :host { display:block; min-height:100vh; background: var(--primary-background-color); }
-        .toolbar {
-          display:flex; align-items:center; gap: 4px; height: var(--header-height, 56px);
-          padding: 0 12px; box-sizing: border-box;
-          background: var(--app-header-background-color, var(--primary-color));
-          color: var(--app-header-text-color, var(--text-primary-color, #fff));
-          border-bottom: var(--app-header-border-bottom, none);
-          position: sticky; top: 0; z-index: 2;
-        }
-        .title { font-size: 20px; font-weight: 400; margin-left: 8px; }
-        .content { max-width: 900px; margin: 0 auto; padding: 16px; box-sizing: border-box; }
-        @media (max-width: 600px) { .content { padding: 8px; } }
-      </style>
-      <div class="toolbar">
-        <ha-menu-button></ha-menu-button>
-        <div class="title"></div>
+  render() {
+    const base = this.panel?.title || "Heizung";
+    const room = this._room;
+    const editing = this._editing;
+    const title = editing ? (room ? `${room.name} bearbeiten` : "Einstellungen") : (room ? room.name : base);
+    let nav;
+    if (editing) nav = html`<ha-icon-button .path=${mdiClose} label="Bearbeiten beenden" @click=${() => this._setEditing(false)}></ha-icon-button>`;
+    else if (room) nav = html`<ha-icon-button-arrow-prev .hass=${this.hass} @click=${() => this._card?.closeRoom()}></ha-icon-button-arrow-prev>`;
+    else nav = html`<ha-menu-button .hass=${this.hass} .narrow=${this.narrow}></ha-menu-button>`;
+    return html`
+      <div class="toolbar ${editing ? "edit" : ""}">
+        ${nav}
+        <div class="main-title">${title}</div>
+        ${editing
+          ? html`<ha-button appearance="filled" class="done" @click=${() => this._setEditing(false)}>Fertig</ha-button>`
+          : html`<ha-icon-button .path=${mdiPencil} label=${room ? `${room.name} bearbeiten` : "Einstellungen"}
+              @click=${() => this._setEditing(true)}></ha-icon-button>`}
       </div>
-      <div class="content"></div>`;
-    this._menu = root.querySelector("ha-menu-button");
-    this._menu.narrow = this._narrow;
-    this._titleEl = root.querySelector(".title");
-    this._titleEl.textContent = this._panel?.title || "Heizung";
-    this._card = document.createElement("heating-control-card");
-    // Die Seite hat bereits eine Überschrift, deshalb ohne Kartentitel;
-    // Raumansicht über #raum in der Adresse, damit die Zurück-Taste funktioniert
-    this._card.setConfig({ title: "", history: true });
-    root.querySelector(".content").appendChild(this._card);
+      <div class="content">
+        <heating-control-card @heating-control-view=${(e) => this._onView(e)}></heating-control-card>
+      </div>`;
   }
+
+  static styles = css`
+    :host { display: block; min-height: 100vh; background: var(--primary-background-color); }
+    /* Wie die Kopfleiste der HA-Seiten (ha-top-app-bar-fixed) */
+    .toolbar {
+      display: flex; align-items: center; gap: 4px; box-sizing: border-box;
+      height: var(--header-height, 56px); padding: 0 12px 0 4px;
+      padding-top: env(safe-area-inset-top); height: calc(var(--header-height, 56px) + env(safe-area-inset-top));
+      background: var(--app-header-background-color, var(--primary-color));
+      color: var(--app-header-text-color, var(--text-primary-color, #fff));
+      border-bottom: var(--app-header-border-bottom, none);
+      font-family: var(--ha-font-family-body, Roboto, sans-serif);
+      position: sticky; top: 0; z-index: 4;
+    }
+    /* Bearbeiten-Modus wie bei HA-Dashboards */
+    .toolbar.edit {
+      background: var(--app-header-edit-background-color, #455a64);
+      color: var(--app-header-edit-text-color, #fff);
+    }
+    .main-title {
+      flex: 1; margin-left: 20px; font-size: var(--ha-font-size-xl, 20px); font-weight: var(--ha-font-weight-normal, 400);
+      line-height: 28px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    ha-menu-button + .main-title, ha-icon-button-arrow-prev + .main-title, ha-icon-button + .main-title { margin-left: 12px; }
+    .content { max-width: 1000px; margin: 0 auto; padding: 16px; box-sizing: border-box; }
+    @media (max-width: 600px) {
+      .content { padding: 8px; }
+      heating-control-card { --hc-gap: 8px; }
+    }
+  `;
 }
 
 if (!customElements.get("heating-control-panel")) {

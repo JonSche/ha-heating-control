@@ -49,6 +49,7 @@ from .model import (
     planned_day_type,
     resolve_day_type,
     room_schedule,
+    room_schedule,
     schedule_source,
     time_to_minutes,
     validate_config,
@@ -93,6 +94,12 @@ class HeatingControlManager:
         self._trv_sent: dict[str, list[tuple[float, datetime]]] = {}
         # Wartende Übertragung eines am TRV gedrehten Sollwerts pro Raum
         self._sync_pending: dict[str, Any] = {}
+        # Fenster: Räume im Fenstermodus, gerade laufende Verzögerungen, und Räume, in denen
+        # eine manuelle Änderung den Fenstermodus bis zum nächsten Öffnen übersteuert
+        self._window_open: set[str] = set()
+        self._window_timers: dict[str, Any] = {}
+        self._window_ignore: set[str] = set()
+        self._trv_detection_checked: datetime | None = None
 
     # ------------------------------------------------------------------ Start/Stop
 
@@ -128,10 +135,15 @@ class HeatingControlManager:
             unsub()
         self._unsubs.clear()
         self._room_unsubs.clear()
-        for cancel in list(self._verify.values()) + list(self._sync_pending.values()):
+        for cancel in (
+            list(self._verify.values())
+            + list(self._sync_pending.values())
+            + list(self._window_timers.values())
+        ):
             cancel()
         self._verify.clear()
         self._sync_pending.clear()
+        self._window_timers.clear()
         await self._runtime_store.async_save(self._runtime_data())
 
     # ------------------------------------------------------------------ Abfragen
@@ -206,6 +218,7 @@ class HeatingControlManager:
             "planned": current["temp"] if current else None,
             "target": self._target.get(room["id"], current["temp"] if current else None),
             "manual": manual["temp"] if manual else None,
+            "window_open": room["id"] in self._window_open,
             "block_start": current["time"] if current else None,
             "next_change": following["time"] if following else None,
             "next_temp": following["temp"] if following else None,
@@ -261,6 +274,7 @@ class HeatingControlManager:
             self.hass.config_entries.async_schedule_reload(self.entry.entry_id)
             return
         self._setup_room_tracking()
+        await self._async_sync_windows()
         if new["enabled"] and not was_enabled:
             self._manual.clear()
             await self.async_evaluate(force=True)
@@ -337,6 +351,11 @@ class HeatingControlManager:
         await self.async_evaluate()
 
     def _forget_room(self, room_id: str) -> None:
+        self._window_open.discard(room_id)
+        self._window_ignore.discard(room_id)
+        cancel_window = self._window_timers.pop(room_id, None)
+        if cancel_window:
+            cancel_window()
         for store in (self._block, self._target, self._manual, self._wall_expect, self._ext_sent):
             store.pop(room_id, None)
         cancel = self._verify.pop(room_id, None)
@@ -389,6 +408,7 @@ class HeatingControlManager:
             async_dispatcher_send(self.hass, SIGNAL_UPDATED)
         changed = await self.async_evaluate()
         await self._async_refresh_external_temps()
+        await self._async_ensure_trv_detection()
         if changed:
             async_dispatcher_send(self.hass, SIGNAL_UPDATED)
 
@@ -396,6 +416,10 @@ class HeatingControlManager:
         """Plan prüfen und bei Blockwechsel anwenden. Gibt True zurück, wenn sich etwas änderte."""
         if not self.config["enabled"]:
             return False
+        if force:
+            # Offene Fenster vor dem Anwenden des Plans erkennen (z. B. nach einem Neustart)
+            await self._async_sync_windows()
+            await self._async_ensure_trv_detection(force=True)
         now = dt_util.now()
         minutes = now.hour * 60 + now.minute
         day_type = self.today_day_type()
@@ -435,6 +459,8 @@ class HeatingControlManager:
         skip: str | None = None,
     ) -> None:
         room_id = room["id"]
+        if room_id in self._window_open:
+            return  # Fenster offen: erst beim Schließen wieder senden
         self._target[room_id] = temp
         before: dict[str, Any] = {}
         for entity_id in room["climate_entities"]:
@@ -552,6 +578,11 @@ class HeatingControlManager:
             if room.get("temp_sensor"):
                 sensors.setdefault(room["temp_sensor"], []).append(room["id"])
         trvs = [e for r in self.config["rooms"] for e in r["climate_entities"]]
+        contacts = [e for r in self.config["rooms"] for e in r.get("window_sensors") or []]
+        if contacts:
+            self._room_unsubs.append(
+                async_track_state_change_event(self.hass, contacts, self._async_window_changed)
+            )
         if walls:
             self._room_unsubs.append(
                 async_track_state_change_event(self.hass, list(walls), self._async_wall_changed)
@@ -592,6 +623,7 @@ class HeatingControlManager:
             return
         _LOGGER.debug("Manueller Sollwert %.1f am Wandthermostat in %s", new_temp, room["name"])
         self._cancel_sync(room["id"])
+        self._window_override(room["id"])
         self._manual[room["id"]] = {"temp": new_temp, "since": dt_util.utcnow().isoformat()}
         self._save_runtime()
         await self._async_apply_room(room, new_temp, include_wall=False)
@@ -634,6 +666,7 @@ class HeatingControlManager:
         _LOGGER.debug(
             "Manueller Sollwert %.1f an %s in %s", new_temp, entity_id, room["name"]
         )
+        self._window_override(room_id)
         self._manual[room_id] = {
             "temp": new_temp,
             "since": dt_util.utcnow().isoformat(),
@@ -662,6 +695,131 @@ class HeatingControlManager:
         self._save_runtime()
         async_dispatcher_send(self.hass, SIGNAL_UPDATED)
 
+    # ------------------------------------------------------------------ Fenster
+
+    def _window_raw_open(self, room: dict[str, Any]) -> bool:
+        """True, wenn mindestens ein Fensterkontakt des Raums „offen“ meldet."""
+        for entity_id in room.get("window_sensors") or []:
+            state = self.hass.states.get(entity_id)
+            if state is not None and state.state == "on":
+                return True
+        return False
+
+    def _window_override(self, room_id: str) -> None:
+        """Manuelle Änderung bei offenem Fenster: gilt, bis das Fenster erneut geöffnet wird."""
+        if room_id in self._window_open:
+            self._window_open.discard(room_id)
+            self._window_ignore.add(room_id)
+
+    def _intended_temp(self, room: dict[str, Any]) -> float | None:
+        """Sollwert ohne Fenster: manueller Wert, sonst der Plan jetzt."""
+        manual = self._manual.get(room["id"])
+        if manual and _as_float(manual.get("temp")) is not None:
+            return float(manual["temp"])
+        points = room_schedule(room, self.today_day_type())
+        if not points:
+            return None
+        now = dt_util.now()
+        return block_at(points, now.hour * 60 + now.minute)[0]["temp"]
+
+    async def _async_sync_windows(self) -> None:
+        """Fenstermodus je Raum an den aktuellen Kontaktzustand angleichen (ohne Verzögerung)."""
+        if not self.config["enabled"]:
+            return
+        for room in self.config["rooms"]:
+            room_id = room["id"]
+            raw = self._window_raw_open(room)
+            if raw and room_id not in self._window_open and room_id not in self._window_ignore:
+                await self._async_set_window(room, True)
+            elif not raw:
+                self._window_ignore.discard(room_id)
+                if room_id in self._window_open:
+                    await self._async_set_window(room, False)
+
+    async def _async_window_changed(self, event: Event) -> None:
+        """Ein Fensterkontakt hat gewechselt: öffnen erst nach der Verzögerung, schließen sofort."""
+        if not self.config["enabled"]:
+            return
+        entity_id = event.data["entity_id"]
+        for room in self.config["rooms"]:
+            if entity_id not in (room.get("window_sensors") or []):
+                continue
+            room_id = room["id"]
+            if not self._window_raw_open(room):
+                cancel = self._window_timers.pop(room_id, None)
+                if cancel:
+                    cancel()
+                self._window_ignore.discard(room_id)
+                if room_id in self._window_open:
+                    await self._async_set_window(room, False)
+                continue
+            if room_id in self._window_open or room_id in self._window_ignore:
+                continue
+            if room_id in self._window_timers:
+                continue
+
+            async def _opened(_now: datetime, room_id: str = room_id) -> None:
+                self._window_timers.pop(room_id, None)
+                current = self.room(room_id)
+                if (
+                    current is not None
+                    and self.config["enabled"]
+                    and room_id not in self._window_ignore
+                    and self._window_raw_open(current)
+                ):
+                    await self._async_set_window(current, True)
+
+            delay = self.config.get("window_delay", 0)
+            if delay <= 0:
+                await _opened(dt_util.utcnow(), room_id)
+            else:
+                self._window_timers[room_id] = async_call_later(self.hass, delay, _opened)
+
+    async def _async_set_window(self, room: dict[str, Any], is_open: bool) -> None:
+        room_id = room["id"]
+        if is_open:
+            self._window_open.add(room_id)
+            self._cancel_sync(room_id)
+            temp = float(self.config["window_temp"])
+            self._target[room_id] = temp
+            before: dict[str, Any] = {}
+            for entity_id in room["climate_entities"]:
+                state = self.hass.states.get(entity_id)
+                before[entity_id] = state.attributes.get("temperature") if state else None
+                await self._async_set_climate(entity_id, temp)
+            self._schedule_verify(room_id, temp, before, VERIFY_RETRIES)
+        else:
+            self._window_open.discard(room_id)
+            temp = self._intended_temp(room)
+            if temp is not None:
+                await self._async_apply_room(room, temp, include_wall=True)
+        async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+
+    async def _async_ensure_trv_detection(self, force: bool = False) -> None:
+        """Eigene Fenstererkennung der TRVZB einschalten (Schalter in ZHA), falls gewünscht."""
+        if not self.config.get("trv_window_detection") or not self.config["enabled"]:
+            return
+        now = dt_util.utcnow()
+        last = self._trv_detection_checked
+        if not force and last and now - last < timedelta(minutes=30):
+            return
+        self._trv_detection_checked = now
+        ent_reg = er.async_get(self.hass)
+        for room in self.config["rooms"]:
+            for climate_entity in room["climate_entities"]:
+                entry = ent_reg.async_get(climate_entity)
+                if entry is None or entry.device_id is None:
+                    continue
+                for other in er.async_entries_for_device(ent_reg, entry.device_id):
+                    key = f"{other.entity_id} {other.unique_id} {other.translation_key or ''}".lower()
+                    if other.domain != "switch" or not (
+                        "open_window" in key or "geoffnetes_fenster" in key
+                    ):
+                        continue
+                    state = self.hass.states.get(other.entity_id)
+                    if state is not None and state.state == "off":
+                        await self._async_call("switch", "turn_on", other.entity_id)
+
     async def async_set_manual(self, room_id: str, temp: float) -> None:
         """Manueller Sollwert aus der Karte, gilt bis zum nächsten Planblock."""
         room = self.room(room_id)
@@ -669,6 +827,7 @@ class HeatingControlManager:
             raise ConfigError("Unbekannter Raum")
         temp = round(float(temp) * 2) / 2
         self._cancel_sync(room_id)
+        self._window_override(room_id)
         self._manual[room_id] = {"temp": temp, "since": dt_util.utcnow().isoformat()}
         self._save_runtime()
         await self._async_apply_room(room, temp, include_wall=True)
