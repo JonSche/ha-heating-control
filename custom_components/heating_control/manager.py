@@ -1,0 +1,519 @@
+"""Kern von Heating Control: Speicherung, Tagestyp, Steuerung der Thermostate."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+import logging
+from typing import Any
+
+from homeassistant.components.climate import HVACMode
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import (
+    EVENT_HOMEASSISTANT_STARTED,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+)
+from homeassistant.core import CoreState, Event, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import (
+    async_call_later,
+    async_track_state_change_event,
+    async_track_time_change,
+)
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+
+from .const import (
+    DOMAIN,
+    EXTERNAL_TEMP_REFRESH_MIN,
+    SIGNAL_UPDATED,
+    STORAGE_KEY,
+    STORAGE_VERSION,
+    VERIFY_DELAY_S,
+    VERIFY_RETRIES,
+    WALL_ECHO_WINDOW_S,
+)
+from .model import (
+    WEEKDAYS,
+    ConfigError,
+    block_at,
+    default_config,
+    effective_day_type,
+    planned_day_type,
+    time_to_minutes,
+    validate_config,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+_BAD_STATES = (STATE_UNAVAILABLE, STATE_UNKNOWN, None)
+
+
+def _as_float(value: Any) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+class HeatingControlManager:
+    """Hält die Konfiguration und setzt die Pläne auf die Thermostate um."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        self.hass = hass
+        self.entry = entry
+        self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
+        self.config: dict[str, Any] = default_config()
+        self._unsubs: list = []
+        self._room_unsubs: list = []
+        # Laufzeitzustand pro Raum
+        self._block: dict[str, tuple] = {}  # aktiver Planblock (Identität)
+        self._target: dict[str, float] = {}  # aktueller Sollwert (Plan oder manuell)
+        self._manual: dict[str, dict[str, Any]] = {}  # manuelle Änderung bis Blockende
+        self._wall_expect: dict[str, tuple[float, datetime]] = {}
+        self._ext_sent: dict[str, tuple[float, datetime]] = {}
+        self._verify: dict[str, Any] = {}
+
+    # ------------------------------------------------------------------ Start/Stop
+
+    async def async_start(self) -> None:
+        stored = await self._store.async_load()
+        if stored:
+            try:
+                self.config = validate_config(stored)
+            except ConfigError as err:
+                _LOGGER.error("Gespeicherte Heating Control-Konfiguration ungültig (%s), nutze Standard", err)
+                self.config = default_config()
+        self._unsubs.append(
+            async_track_time_change(self.hass, self._async_tick, second=0)
+        )
+        self._setup_room_tracking()
+
+        if self.hass.state is CoreState.running:
+            await self.async_evaluate(force=True)
+        else:
+
+            async def _started(_event: Event) -> None:
+                await self.async_evaluate(force=True)
+
+            self._unsubs.append(
+                self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, _started)
+            )
+
+    async def async_stop(self) -> None:
+        for unsub in self._unsubs + self._room_unsubs:
+            unsub()
+        self._unsubs.clear()
+        self._room_unsubs.clear()
+        for cancel in self._verify.values():
+            cancel()
+        self._verify.clear()
+
+    # ------------------------------------------------------------------ Abfragen
+
+    def _workday_on(self) -> bool | None:
+        entity = self.config.get("workday_entity")
+        if not entity:
+            return None
+        state = self.hass.states.get(entity)
+        if state is None or state.state in _BAD_STATES:
+            return None
+        return state.state == "on"
+
+    def day_type_name(self, day_type_id: str) -> str:
+        for item in self.config["day_types"]:
+            if item["id"] == day_type_id:
+                return item["name"]
+        return day_type_id
+
+    def day_type_id(self, name: str) -> str | None:
+        for item in self.config["day_types"]:
+            if item["name"] == name or item["id"] == name:
+                return item["id"]
+        return None
+
+    def today_day_type(self) -> str:
+        return effective_day_type(self.config, dt_util.now().date(), self._workday_on())
+
+    def room(self, room_id: str) -> dict[str, Any] | None:
+        return next((r for r in self.config["rooms"] if r["id"] == room_id), None)
+
+    def room_temperature(self, room: dict[str, Any]) -> float | None:
+        sensor = room.get("temp_sensor")
+        if sensor:
+            state = self.hass.states.get(sensor)
+            if state is None:
+                return None
+            if sensor.startswith("climate."):
+                return _as_float(state.attributes.get("current_temperature"))
+            return _as_float(state.state)
+        values = []
+        for entity_id in room["climate_entities"]:
+            state = self.hass.states.get(entity_id)
+            if state is not None:
+                value = _as_float(state.attributes.get("current_temperature"))
+                if value is not None:
+                    values.append(value)
+        return round(sum(values) / len(values), 1) if values else None
+
+    def room_status(self, room: dict[str, Any]) -> dict[str, Any]:
+        now = dt_util.now()
+        day_type = self.today_day_type()
+        points = room["schedules"].get(day_type, [])
+        current, following = block_at(points, now.hour * 60 + now.minute) if points else (None, None)
+        manual = self._manual.get(room["id"])
+        return {
+            "day_type": day_type,
+            "planned": current["temp"] if current else None,
+            "target": self._target.get(room["id"], current["temp"] if current else None),
+            "manual": manual["temp"] if manual else None,
+            "block_start": current["time"] if current else None,
+            "next_change": following["time"] if following else None,
+            "next_temp": following["temp"] if following else None,
+            "current_temperature": self.room_temperature(room),
+        }
+
+    def status(self) -> dict[str, Any]:
+        now = dt_util.now()
+        planned, holiday = planned_day_type(self.config, now.date(), self._workday_on())
+        return {
+            "date": now.date().isoformat(),
+            "time": now.strftime("%H:%M"),
+            "weekday": WEEKDAYS[now.weekday()],
+            "today": self.today_day_type(),
+            "planned": planned,
+            "holiday": holiday,
+            "override_active": self.today_day_type() != planned,
+            "enabled": self.config["enabled"],
+            "rooms": {room["id"]: self.room_status(room) for room in self.config["rooms"]},
+        }
+
+    # ------------------------------------------------------------------ Änderungen
+
+    async def _async_persist(self) -> None:
+        await self._store.async_save(self.config)
+        async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+
+    async def async_save_config(self, raw: dict[str, Any]) -> None:
+        """Komplette Konfiguration aus der Karte übernehmen."""
+        new = validate_config(raw)
+        old_rooms = {r["id"] for r in self.config["rooms"]}
+        new_rooms = {r["id"] for r in new["rooms"]}
+        old_day_types = [d["id"] for d in self.config["day_types"]]
+        was_enabled = self.config["enabled"]
+        self.config = new
+        await self._store.async_save(self.config)
+
+        ent_reg = er.async_get(self.hass)
+        for room_id in old_rooms - new_rooms:
+            entity_id = ent_reg.async_get_entity_id(
+                "sensor", DOMAIN, f"{self.entry.entry_id}_room_{room_id}"
+            )
+            if entity_id:
+                ent_reg.async_remove(entity_id)
+            self._forget_room(room_id)
+
+        if old_rooms != new_rooms or old_day_types != [d["id"] for d in new["day_types"]]:
+            # Entitäten neu anlegen (Räume / Auswahllisten haben sich geändert)
+            self.hass.config_entries.async_schedule_reload(self.entry.entry_id)
+            return
+        self._setup_room_tracking()
+        if new["enabled"] and not was_enabled:
+            self._manual.clear()
+            await self.async_evaluate(force=True)
+        else:
+            await self.async_evaluate()
+        async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+
+    async def async_set_today(self, day_type_id: str) -> None:
+        if day_type_id not in {d["id"] for d in self.config["day_types"]}:
+            raise ConfigError(f"Unbekannter Tagestyp: {day_type_id}")
+        today = dt_util.now().date()
+        planned, _ = planned_day_type(self.config, today, self._workday_on())
+        self.config["override"] = (
+            None if day_type_id == planned else {"date": today.isoformat(), "day_type": day_type_id}
+        )
+        await self._async_persist()
+        await self.async_evaluate()
+
+    async def async_set_week(self, weekday: str, day_type_id: str) -> None:
+        if weekday not in WEEKDAYS or day_type_id not in {d["id"] for d in self.config["day_types"]}:
+            raise ConfigError("Ungültiger Wochentag oder Tagestyp")
+        self.config["week"][weekday] = day_type_id
+        await self._async_persist()
+        await self.async_evaluate()
+
+    async def async_set_enabled(self, enabled: bool) -> None:
+        self.config["enabled"] = enabled
+        await self._async_persist()
+        if enabled:
+            self._manual.clear()
+            await self.async_evaluate(force=True)
+
+    async def async_reset_manual(self, room_id: str | None = None) -> None:
+        """Manuelle Änderung aufheben, Plan sofort wieder anwenden."""
+        for rid in [room_id] if room_id else list(self._manual):
+            self._manual.pop(rid, None)
+            self._block.pop(rid, None)
+        await self.async_evaluate()
+
+    def _forget_room(self, room_id: str) -> None:
+        for store in (self._block, self._target, self._manual, self._wall_expect, self._ext_sent):
+            store.pop(room_id, None)
+        cancel = self._verify.pop(room_id, None)
+        if cancel:
+            cancel()
+
+    # ------------------------------------------------------------------ Planlogik
+
+    async def _async_tick(self, now: datetime) -> None:
+        override = self.config.get("override")
+        if override and override["date"] < dt_util.now().date().isoformat():
+            self.config["override"] = None
+            await self._store.async_save(self.config)
+        changed = await self.async_evaluate()
+        await self._async_refresh_external_temps()
+        if changed:
+            async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+
+    async def async_evaluate(self, force: bool = False) -> bool:
+        """Plan prüfen und bei Blockwechsel anwenden. Gibt True zurück, wenn sich etwas änderte."""
+        if not self.config["enabled"]:
+            return False
+        now = dt_util.now()
+        minutes = now.hour * 60 + now.minute
+        day_type = self.today_day_type()
+        changed = False
+        for room in self.config["rooms"]:
+            points = room["schedules"].get(day_type)
+            if not points:
+                continue
+            current, _ = block_at(points, minutes)
+            identity = (now.date().isoformat(), day_type, current["time"], current["temp"])
+            if not force and self._block.get(room["id"]) == identity:
+                continue
+            # Neuer Block: manuelle Änderung endet hier
+            self._block[room["id"]] = identity
+            self._manual.pop(room["id"], None)
+            await self._async_apply_room(room, current["temp"], include_wall=True)
+            changed = True
+        if changed:
+            async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+        return changed
+
+    async def _async_apply_room(
+        self, room: dict[str, Any], temp: float, include_wall: bool
+    ) -> None:
+        room_id = room["id"]
+        self._target[room_id] = temp
+        before: dict[str, Any] = {}
+        for entity_id in room["climate_entities"]:
+            state = self.hass.states.get(entity_id)
+            before[entity_id] = state.attributes.get("temperature") if state else None
+            await self._async_set_climate(entity_id, temp)
+        wall = room.get("wall_thermostat")
+        if include_wall and wall:
+            self._wall_expect[room_id] = (temp, dt_util.utcnow())
+            await self._async_set_climate(wall, temp)
+        self._schedule_verify(room_id, temp, before, VERIFY_RETRIES)
+
+    async def _async_set_climate(self, entity_id: str, temp: float) -> bool:
+        state = self.hass.states.get(entity_id)
+        if state is None or state.state in _BAD_STATES:
+            _LOGGER.debug("%s nicht erreichbar, Sollwert %.1f später", entity_id, temp)
+            return False
+        if state.state == HVACMode.OFF:
+            # Bewusst ausgeschaltete Thermostate (z. B. im Sommer) nicht anfassen
+            return True
+        attrs = state.attributes
+        step = _as_float(attrs.get("target_temp_step")) or 0.5
+        low = _as_float(attrs.get("min_temp")) or 4.0
+        high = _as_float(attrs.get("max_temp")) or 35.0
+        value = min(max(round(temp / step) * step, low), high)
+        value = round(value, 2)
+        try:
+            if state.state != HVACMode.HEAT and HVACMode.HEAT in (attrs.get("hvac_modes") or []):
+                await self.hass.services.async_call(
+                    "climate",
+                    "set_hvac_mode",
+                    {"entity_id": entity_id, "hvac_mode": HVACMode.HEAT},
+                    blocking=True,
+                )
+            if _as_float(attrs.get("temperature")) == value:
+                return True
+            await self.hass.services.async_call(
+                "climate",
+                "set_temperature",
+                {"entity_id": entity_id, "temperature": value},
+                blocking=True,
+            )
+        except (HomeAssistantError, ValueError) as err:
+            _LOGGER.warning("Sollwert für %s konnte nicht gesetzt werden: %s", entity_id, err)
+            return False
+        return True
+
+    def _schedule_verify(
+        self, room_id: str, temp: float, before: dict[str, Any], retries: int
+    ) -> None:
+        cancel = self._verify.pop(room_id, None)
+        if cancel:
+            cancel()
+        if retries <= 0:
+            return
+
+        async def _check(_now: datetime) -> None:
+            self._verify.pop(room_id, None)
+            room = self.room(room_id)
+            if room is None or self._target.get(room_id) != temp or not self.config["enabled"]:
+                return
+            for entity_id in room["climate_entities"]:
+                state = self.hass.states.get(entity_id)
+                if state is None or state.state == HVACMode.OFF:
+                    continue
+                current = _as_float(state.attributes.get("temperature"))
+                # Nur nachsenden, wenn der Befehl offenbar verloren ging: der Wert steht
+                # noch auf dem alten Stand bzw. das Gerät war nicht erreichbar.
+                # Eine manuelle Änderung am Thermostat wird nicht überschrieben.
+                if state.state in _BAD_STATES or current == _as_float(before.get(entity_id)):
+                    if current is not None and abs(current - temp) < 0.26:
+                        continue
+                    _LOGGER.debug("Sende Sollwert %.1f erneut an %s", temp, entity_id)
+                    await self._async_set_climate(entity_id, temp)
+                    self._schedule_verify(room_id, temp, before, retries - 1)
+
+        self._verify[room_id] = async_call_later(self.hass, VERIFY_DELAY_S, _check)
+
+    # ------------------------------------------------------------------ Wandthermostat & Sensor
+
+    def _setup_room_tracking(self) -> None:
+        for unsub in self._room_unsubs:
+            unsub()
+        self._room_unsubs.clear()
+        walls = {r["wall_thermostat"]: r["id"] for r in self.config["rooms"] if r.get("wall_thermostat")}
+        sensors: dict[str, list[str]] = {}
+        for room in self.config["rooms"]:
+            if room.get("temp_sensor"):
+                sensors.setdefault(room["temp_sensor"], []).append(room["id"])
+        if walls:
+            self._room_unsubs.append(
+                async_track_state_change_event(self.hass, list(walls), self._async_wall_changed)
+            )
+        if sensors:
+            self._room_unsubs.append(
+                async_track_state_change_event(self.hass, list(sensors), self._async_sensor_changed)
+            )
+
+    async def _async_wall_changed(self, event: Event) -> None:
+        """Sollwert am Wandthermostat gedreht → gilt bis zum nächsten Planblock."""
+        if not self.config["enabled"]:
+            return
+        new_state = event.data.get("new_state")
+        old_state = event.data.get("old_state")
+        if new_state is None or new_state.state in _BAD_STATES:
+            return
+        new_temp = _as_float(new_state.attributes.get("temperature"))
+        old_temp = _as_float(old_state.attributes.get("temperature")) if old_state else None
+        if new_temp is None or new_temp == old_temp:
+            return
+        room = next(
+            (r for r in self.config["rooms"] if r.get("wall_thermostat") == event.data["entity_id"]),
+            None,
+        )
+        if room is None:
+            return
+        expect = self._wall_expect.get(room["id"])
+        if expect and abs(expect[0] - new_temp) < 0.26 and (
+            dt_util.utcnow() - expect[1]
+        ).total_seconds() < WALL_ECHO_WINDOW_S:
+            return  # Echo unseres eigenen Befehls
+        if abs(self._target.get(room["id"], -100) - new_temp) < 0.01:
+            return
+        _LOGGER.debug("Manueller Sollwert %.1f am Wandthermostat in %s", new_temp, room["name"])
+        self._manual[room["id"]] = {"temp": new_temp, "since": dt_util.utcnow().isoformat()}
+        await self._async_apply_room(room, new_temp, include_wall=False)
+        async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+
+    async def async_set_manual(self, room_id: str, temp: float) -> None:
+        """Manueller Sollwert aus der Karte, gilt bis zum nächsten Planblock."""
+        room = self.room(room_id)
+        if room is None:
+            raise ConfigError("Unbekannter Raum")
+        temp = round(float(temp) * 2) / 2
+        self._manual[room_id] = {"temp": temp, "since": dt_util.utcnow().isoformat()}
+        await self._async_apply_room(room, temp, include_wall=True)
+        async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+
+    async def _async_sensor_changed(self, event: Event) -> None:
+        for room in self.config["rooms"]:
+            if room.get("temp_sensor") == event.data["entity_id"]:
+                await self._async_push_external(room, force=False)
+        async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+
+    async def _async_refresh_external_temps(self) -> None:
+        for room in self.config["rooms"]:
+            if room.get("temp_sensor") and room.get("external_sensor"):
+                sent = self._ext_sent.get(room["id"])
+                if sent is None or dt_util.utcnow() - sent[1] > timedelta(
+                    minutes=EXTERNAL_TEMP_REFRESH_MIN
+                ):
+                    await self._async_push_external(room, force=True)
+
+    def _external_targets(self, climate_entity: str) -> tuple[list[str], list[str]]:
+        """Findet am Gerät des TRV die Entitäten für den externen Temperatursensor."""
+        ent_reg = er.async_get(self.hass)
+        entry = ent_reg.async_get(climate_entity)
+        if entry is None or entry.device_id is None:
+            return [], []
+        numbers, selects = [], []
+        for other in er.async_entries_for_device(ent_reg, entry.device_id):
+            key = f"{other.entity_id} {other.unique_id} {other.original_name or ''}".lower().replace(" ", "_")
+            if other.domain == "number" and "external_temperature" in key:
+                numbers.append(other.entity_id)
+            elif other.domain == "select" and "temperature_sensor" in key:
+                selects.append(other.entity_id)
+        return numbers, selects
+
+    async def _async_push_external(self, room: dict[str, Any], force: bool) -> None:
+        if not self.config["enabled"] or not room.get("external_sensor"):
+            return
+        temp = self.room_temperature(room)
+        if temp is None:
+            return
+        temp = round(temp, 1)
+        last = self._ext_sent.get(room["id"])
+        if not force and last and abs(last[0] - temp) < 0.1:
+            return
+        for climate_entity in room["climate_entities"]:
+            numbers, selects = self._external_targets(climate_entity)
+            for select_entity in selects:
+                state = self.hass.states.get(select_entity)
+                if state is None or state.state in _BAD_STATES:
+                    continue
+                option = next(
+                    (o for o in state.attributes.get("options", []) if "extern" in str(o).lower()),
+                    None,
+                )
+                if option and state.state != option:
+                    await self._async_call("select", "select_option", select_entity, option=option)
+            for number_entity in numbers:
+                await self._async_call("number", "set_value", number_entity, value=temp)
+        self._ext_sent[room["id"]] = (temp, dt_util.utcnow())
+
+    async def _async_call(self, domain: str, service: str, entity_id: str, **data: Any) -> None:
+        try:
+            await self.hass.services.async_call(
+                domain, service, {"entity_id": entity_id, **data}, blocking=True
+            )
+        except (HomeAssistantError, ValueError) as err:
+            _LOGGER.warning("%s.%s für %s fehlgeschlagen: %s", domain, service, entity_id, err)
+
+
+def minutes_now() -> int:
+    """Minuten seit Mitternacht (lokale Zeit)."""
+    now = dt_util.now()
+    return now.hour * 60 + now.minute
+
+
+__all__ = ["HeatingControlManager", "minutes_now", "time_to_minutes"]

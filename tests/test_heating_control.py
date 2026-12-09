@@ -1,0 +1,337 @@
+"""Tests für Heating Control."""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+
+import pytest
+
+from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
+
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+)
+
+from custom_components.heating_control.const import DOMAIN
+from custom_components.heating_control.model import (
+    ConfigError,
+    block_at,
+    default_config,
+    effective_day_type,
+    validate_config,
+)
+
+MONDAY_0530 = "2026-12-07 05:30:00+01:00"
+
+
+def room(**kw):
+    base = {
+        "id": "wohnzimmer",
+        "name": "Wohnzimmer",
+        "climate_entities": ["climate.trv_wz"],
+        "schedules": {},
+    }
+    base.update(kw)
+    return base
+
+
+async def setup(hass: HomeAssistant, freezer, rooms, when=MONDAY_0530, **extra):
+    await hass.config.async_set_time_zone("Europe/Berlin")
+    freezer.move_to(when)
+    entry = MockConfigEntry(domain=DOMAIN, title="Heating Control", data={})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    manager = entry.runtime_data
+    cfg = default_config()
+    cfg["rooms"] = rooms
+    cfg.update(extra)
+    await manager.async_save_config(cfg)
+    await hass.async_block_till_done()
+    return entry
+
+
+async def tick(hass, freezer, when):
+    freezer.move_to(when)
+    async_fire_time_changed(hass, dt_util.now())
+    await hass.async_block_till_done()
+
+
+# ---------------------------------------------------------------- reine Logik
+
+
+def test_validation_rules():
+    cfg = default_config()
+    cfg["rooms"] = [room(schedules={"buero": [{"time": "06:00", "temp": 20}]})]
+    with pytest.raises(ConfigError, match="00:00"):
+        validate_config(cfg)
+
+    cfg["rooms"] = [room(schedules={"buero": [{"time": "00:00", "temp": 2}]})]
+    with pytest.raises(ConfigError, match="Temperatur"):
+        validate_config(cfg)
+
+    cfg["rooms"] = [room(wall_thermostat="climate.trv_wz")]
+    with pytest.raises(ConfigError, match="Wandthermostat"):
+        validate_config(cfg)
+
+    cfg["rooms"] = [
+        room(
+            schedules={
+                "buero": [
+                    {"time": "17:00", "temp": 21.2},
+                    {"time": "00:00", "temp": 17},
+                    {"time": "08:00", "temp": 17},
+                ]
+            }
+        )
+    ]
+    out = validate_config(cfg)
+    # sortiert, auf 0,5 gerundet, gleiche Folgewerte zusammengefasst, fehlende Tagestypen ergänzt
+    assert out["rooms"][0]["schedules"]["buero"] == [
+        {"time": "00:00", "temp": 17.0},
+        {"time": "17:00", "temp": 21.0},
+    ]
+    assert set(out["rooms"][0]["schedules"]) == {"buero", "homeoffice", "wochenende", "abwesend"}
+
+
+def test_day_type_resolution():
+    cfg = validate_config({**default_config(), "workday_entity": "binary_sensor.workday_sensor"})
+    monday = date(2026, 12, 7)
+    assert effective_day_type(cfg, monday, True) == "buero"
+    assert effective_day_type(cfg, monday, False) == "wochenende"  # Feiertag
+    cfg["override"] = {"date": monday.isoformat(), "day_type": "homeoffice"}
+    assert effective_day_type(cfg, monday, True) == "homeoffice"
+    assert effective_day_type(cfg, monday + timedelta(days=1), True) == "buero"
+    assert effective_day_type(cfg, date(2026, 12, 12), None) == "wochenende"
+
+
+def test_block_at():
+    points = [{"time": "00:00", "temp": 17}, {"time": "06:00", "temp": 20}]
+    assert block_at(points, 5 * 60 + 59)[0]["temp"] == 17
+    current, following = block_at(points, 6 * 60)
+    assert current["temp"] == 20 and following is None
+
+
+# ---------------------------------------------------------------- Integration
+
+
+async def test_schedule_and_day_type(hass, freezer, fake):
+    fake.add_climate("climate.trv_wz")
+    await setup(hass, freezer, [room()])
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 17.0
+
+    await tick(hass, freezer, "2026-12-07 06:00:00+01:00")
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 20.0
+
+    # Spontanes Homeoffice: um 06:10 gilt der Homeoffice-Block 00:00–06:30 mit 17 °C
+    await tick(hass, freezer, "2026-12-07 06:10:00+01:00")
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {"entity_id": "select.heating_control_tagestyp_heute", "option": "Homeoffice"},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("select.heating_control_tagestyp_heute").state == "Homeoffice"
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 17.0
+    await tick(hass, freezer, "2026-12-07 06:30:00+01:00")
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 21.0
+
+    sensor = hass.states.get("sensor.heating_control_wohnzimmer_sollwert")
+    assert sensor.state == "21.0"
+    assert sensor.attributes["tagestyp"] == "Homeoffice"
+    assert sensor.attributes["naechste_aenderung"] == "22:30"
+
+    # Am nächsten Tag gilt wieder der Wochenplan
+    await tick(hass, freezer, "2026-12-08 06:00:00+01:00")
+    assert hass.states.get("select.heating_control_tagestyp_heute").state == "Büro"
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 20.0
+
+
+async def test_week_select_and_off_switch(hass, freezer, fake):
+    fake.add_climate("climate.trv_wz")
+    await setup(hass, freezer, [room()])
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {"entity_id": "select.heating_control_wochenplan_montag", "option": "Abwesend"},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 16.0
+
+    await hass.services.async_call(
+        "switch", "turn_off", {"entity_id": "switch.heating_control_aktiv"}, blocking=True
+    )
+    fake.clear()
+    await tick(hass, freezer, "2026-12-07 23:59:00+01:00")
+    await tick(hass, freezer, "2026-12-08 06:00:00+01:00")
+    assert fake.calls == []
+
+
+async def test_thermostat_switched_off_is_respected(hass, freezer, fake):
+    fake.add_climate("climate.trv_wz", state="off")
+    await setup(hass, freezer, [room()])
+    assert fake.temps("climate.trv_wz") == []
+
+
+async def test_auto_mode_switched_to_heat(hass, freezer, fake):
+    fake.add_climate("climate.trv_wz", state="auto", hvac_modes=["off", "heat", "auto"])
+    await setup(hass, freezer, [room()])
+    assert hass.states.get("climate.trv_wz").state == "heat"
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 17.0
+
+
+async def test_lost_command_is_resent(hass, freezer, fake):
+    fake.add_climate("climate.trv_wz")
+    fake.drop_next = 1
+    await setup(hass, freezer, [room()])
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 15.0
+    await tick(hass, freezer, "2026-12-07 05:31:35+01:00")
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 17.0
+
+
+async def test_manual_trv_change_not_reverted(hass, freezer, fake):
+    fake.add_climate("climate.trv_wz")
+    await setup(hass, freezer, [room()])
+    state = hass.states.get("climate.trv_wz")
+    hass.states.async_set("climate.trv_wz", "heat", {**state.attributes, "temperature": 23.0})
+    await tick(hass, freezer, "2026-12-07 05:33:00+01:00")
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 23.0
+
+
+async def test_wall_thermostat_manual_until_next_block(hass, freezer, fake):
+    fake.add_climate("climate.trv_wz")
+    fake.add_climate("climate.wand_wz")
+    await setup(hass, freezer, [room(wall_thermostat="climate.wand_wz")])
+    # Plan wird auch aufs Wandthermostat gespiegelt
+    assert hass.states.get("climate.wand_wz").attributes["temperature"] == 17.0
+
+    await tick(hass, freezer, "2026-12-07 05:40:00+01:00")
+    wall = hass.states.get("climate.wand_wz")
+    hass.states.async_set("climate.wand_wz", "heat", {**wall.attributes, "temperature": 22.5})
+    await hass.async_block_till_done()
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 22.5
+    sensor = hass.states.get("sensor.heating_control_wohnzimmer_sollwert")
+    assert sensor.attributes["manuell"] == 22.5
+
+    await tick(hass, freezer, "2026-12-07 05:50:00+01:00")
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 22.5
+
+    # Nächster Block (06:00 Büro 20 °C) übernimmt wieder
+    await tick(hass, freezer, "2026-12-07 06:00:00+01:00")
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 20.0
+    assert hass.states.get("climate.wand_wz").attributes["temperature"] == 20.0
+    assert hass.states.get("sensor.heating_control_wohnzimmer_sollwert").attributes["manuell"] is None
+
+
+async def test_external_sensor_pushed_to_trvzb(hass, freezer, fake, trvzb_device):
+    climate_id, number_id, select_id = trvzb_device
+    fake.add_climate(climate_id)
+    hass.states.async_set("sensor.raum_buero", "20.34", {"unit_of_measurement": "°C"})
+    await setup(
+        hass,
+        freezer,
+        [room(id="buero", name="Büro", climate_entities=[climate_id], temp_sensor="sensor.raum_buero")],
+    )
+    fake.take_over_select()
+    await tick(hass, freezer, "2026-12-07 05:31:00+01:00")
+    assert hass.states.get(select_id).state == "External"
+    assert hass.states.get(number_id).state == "20.3"
+
+    fake.clear()
+    hass.states.async_set("sensor.raum_buero", "20.36", {"unit_of_measurement": "°C"})
+    await hass.async_block_till_done()
+    assert fake.calls == []  # unter 0,1 °C Änderung nichts senden
+    hass.states.async_set("sensor.raum_buero", "20.9", {"unit_of_measurement": "°C"})
+    await hass.async_block_till_done()
+    assert hass.states.get(number_id).state == "20.9"
+
+    # Spätestens nach 30 Minuten erneut senden, auch ohne Änderung
+    fake.clear()
+    await tick(hass, freezer, "2026-12-07 06:05:00+01:00")
+    assert ("number", "set_value", {"entity_id": number_id, "value": 20.9}) in fake.calls
+
+
+async def test_holiday_via_workday(hass, freezer, fake):
+    fake.add_climate("climate.trv_wz")
+    hass.states.async_set("binary_sensor.workday_sensor", "off")
+    await setup(hass, freezer, [room()], workday_entity="binary_sensor.workday_sensor")
+    await tick(hass, freezer, "2026-12-07 07:30:00+01:00")
+    assert hass.states.get("select.heating_control_tagestyp_heute").state == "Wochenende"
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 21.0
+
+
+async def test_websocket_api(hass, freezer, fake, hass_ws_client):
+    fake.add_climate("climate.trv_wz")
+    # Erst verbinden (echte Uhrzeit für das Test-Token), dann die Zeit einfrieren
+    client = await hass_ws_client(hass)
+    await setup(hass, freezer, [room()])
+
+    await client.send_json_auto_id({"type": "heating_control/get"})
+    msg = await client.receive_json()
+    assert msg["success"]
+    cfg = msg["result"]["config"]
+    assert msg["result"]["status"]["today"] == "buero"
+    assert msg["result"]["status"]["rooms"]["wohnzimmer"]["target"] == 17.0
+
+    cfg["rooms"][0]["schedules"]["buero"][0]["temp"] = 18.5
+    await client.send_json_auto_id({"type": "heating_control/save", "config": cfg})
+    msg = await client.receive_json()
+    assert msg["success"], msg
+    await hass.async_block_till_done()
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 18.5
+
+    cfg["rooms"][0]["schedules"]["buero"][0]["time"] = "01:00"
+    await client.send_json_auto_id({"type": "heating_control/save", "config": cfg})
+    msg = await client.receive_json()
+    assert not msg["success"]
+    assert "00:00" in msg["error"]["message"]
+
+    await client.send_json_auto_id(
+        {"type": "heating_control/set_manual", "room_id": "wohnzimmer", "temperature": 23}
+    )
+    assert (await client.receive_json())["success"]
+    await hass.async_block_till_done()
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 23.0
+    await client.send_json_auto_id({"type": "heating_control/reset_manual", "room_id": "wohnzimmer"})
+    assert (await client.receive_json())["success"]
+    await hass.async_block_till_done()
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 18.5
+
+    await client.send_json_auto_id({"type": "heating_control/subscribe"})
+    msg = await client.receive_json()
+    assert msg["success"]
+    event = await client.receive_json()
+    assert event["type"] == "event"
+    assert event["event"]["config"]["rooms"][0]["id"] == "wohnzimmer"
+
+
+async def test_add_and_remove_room_reloads_entities(hass, freezer, fake):
+    fake.add_climate("climate.trv_wz")
+    fake.add_climate("climate.trv_sz")
+    entry = await setup(hass, freezer, [room()])
+    cfg = dict(entry.runtime_data.config)
+    cfg["rooms"] = cfg["rooms"] + [
+        room(id="schlafzimmer", name="Schlafzimmer", climate_entities=["climate.trv_sz"])
+    ]
+    await entry.runtime_data.async_save_config(cfg)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.heating_control_schlafzimmer_sollwert") is not None
+
+    cfg = dict(entry.runtime_data.config)
+    cfg["rooms"] = [r for r in cfg["rooms"] if r["id"] != "wohnzimmer"]
+    await entry.runtime_data.async_save_config(cfg)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.heating_control_wohnzimmer_sollwert") is None
+    assert hass.states.get("sensor.heating_control_schlafzimmer_sollwert") is not None
+
+
+async def test_config_survives_restart(hass, freezer, fake):
+    fake.add_climate("climate.trv_wz")
+    entry = await setup(hass, freezer, [room()])
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.config["rooms"][0]["id"] == "wohnzimmer"

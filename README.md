@@ -1,0 +1,77 @@
+# Heating Control (ha-heating-control)
+
+Heizpläne pro Raum mit **Tagestypen** für Home Assistant. Ein Montag im Homeoffice heizt anders als ein Montag im Büro. Alles wird in einer Dashboard-Karte bedient.
+
+## Funktionen
+
+- **Tagestypen** (Büro, Homeoffice, Wochenende, Abwesend, eigene ergänzbar)
+- **Wochenplan**: Standard-Tagestyp je Wochentag
+- **Heute umschalten**: z. B. spontanes Homeoffice; ab dem nächsten Tag gilt wieder der Wochenplan
+- **Feiertage**: mit der Integration *Workday* gelten Feiertage (Mo–Fr) automatisch als „Wochenende“
+- **Zeitplan pro Raum und Tagestyp** mit Zeitleiste, bis zu 24 Schaltpunkte am Tag
+- **Manuell ändern** (Karte oder Wandthermostat): gilt bis zum nächsten Zeitblock, danach übernimmt wieder der Plan
+- **Wandthermostat** pro Raum: Planwerte werden aufs Wandthermostat gespiegelt, am Wandthermostat gedrehte Sollwerte gehen an die Heizkörperthermostate
+- **Externer Raumsensor** für SONOFF TRVZB: die Raumtemperatur wird an das Thermostat übertragen (bei Änderung, spätestens alle 30 Minuten)
+- **Zuverlässig mit Zigbee**: verlorene Befehle werden bis zu dreimal nachgesendet, ohne manuelle Änderungen am Thermostat zu überschreiben
+
+## Installation
+
+### Über HACS (empfohlen)
+
+1. HACS → ⋮ → **Benutzerdefinierte Repositories** → `https://github.com/JonSche/ha-heating-control`, Typ **Integration**
+2. „Heating Control“ herunterladen, Home Assistant neu starten
+3. **Einstellungen → Geräte & Dienste → Integration hinzufügen → Heating Control**
+
+### Manuell
+
+Den Ordner `custom_components/heating_control` nach `config/custom_components/heating_control` kopieren, neu starten, dann wie oben Schritt 3.
+
+## Karte einrichten
+
+Die Karte wird von der Integration automatisch geladen. Dashboard bearbeiten → Karte hinzufügen → **Heating Control** oder per YAML:
+
+```yaml
+type: custom:heating-control-card
+```
+
+Optional nur einzelne Bereiche anzeigen:
+
+```yaml
+type: custom:heating-control-card
+title: Heizung
+sections: [today, rooms]   # today, rooms, week, settings
+```
+
+Falls die Karte nach dem Update nicht erscheint: Browser-Cache leeren bzw. App neu laden.
+
+## Erste Schritte
+
+1. In der Karte **Einstellungen** aufklappen → Raum anlegen → Heizkörperthermostate ankreuzen
+2. Optional Wandthermostat und Raumtemperatur-Sensor wählen
+3. Raum in der Liste antippen → pro Tagestyp den Zeitplan anpassen (Änderungen werden automatisch gespeichert)
+4. Wochenplan festlegen, optional Workday-Sensor für Feiertage wählen
+
+## Verhalten im Detail
+
+| Situation | Verhalten |
+|---|---|
+| Neuer Zeitblock beginnt | Sollwert wird an alle Thermostate des Raums gesendet, eine manuelle Änderung endet |
+| Thermostat steht auf **Aus** | wird nicht angefasst (z. B. im Sommer) |
+| Thermostat steht auf **Auto** (eigener Gerätezeitplan) | wird auf **Heizen** umgestellt, damit sich die Pläne nicht in die Quere kommen |
+| Sollwert direkt am Heizkörperthermostat gedreht | bleibt bis zum nächsten Zeitblock |
+| Thermostat nicht erreichbar | Sollwert wird bis zu dreimal im Abstand von 90 Sekunden nachgesendet, sonst beim nächsten Blockwechsel |
+| Schalter **Aktiv** aus | Heating Control sendet nichts mehr; beim Einschalten wird der Plan sofort angewendet |
+
+## Entitäten
+
+- `select.heating_control_tagestyp_heute` – für Automationen, z. B. „Urlaub“ per Kalender
+- `select.heating_control_wochenplan_<tag>` – Wochenplan
+- `switch.heating_control_aktiv`
+- `sensor.heating_control_<raum>_sollwert` – aktueller Sollwert mit nächster Änderung als Attribute
+
+## Entwicklung
+
+```bash
+pip install pytest-homeassistant-custom-component
+pytest
+```

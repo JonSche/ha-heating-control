@@ -1,0 +1,22 @@
+{
+  "domain": "heating_control",
+  "name": "Heating Control",
+  "codeowners": [
+    "@JonSche"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "http",
+    "websocket_api"
+  ],
+  "documentation": "https://github.com/JonSche/ha-heating-control",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0",
+  "after_dependencies": [
+    "frontend"
+  ],
+  "issue_tracker": "https://github.com/JonSche/ha-heating-control/issues"
+}

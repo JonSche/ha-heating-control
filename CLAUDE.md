@@ -1,0 +1,39 @@
+# Heating Control – Kontext für Claude Code
+
+Repo: https://github.com/JonSche/ha-heating-control, Domain `heating_control`, Karte `custom:heating-control-card`. Home-Assistant-Integration (HACS) für Heizpläne pro Raum mit **Tagestypen** (Büro, Homeoffice, Wochenende, Abwesend, eigene). Sprache im Code-Kommentar und in der UI: Deutsch.
+
+## Hardware des Nutzers
+
+- Home Assistant mit **ZHA**, Koordinator **SONOFF ZBDongle-E** (EFR32MG21, EZSP)
+- Heizkörperthermostate **SONOFF TRVZB**
+- Bestellt: **Bosch Raumthermostat II (Batterie, BTH-RM, RBSH-RTH0-BAT-ZB-EU)** als Wandthermostat für einen Raum. Koppeln per `zha.permit` mit Installationscode. Noch offen: ob ZHA Sollwert-Änderungen am Drehrad zuverlässig meldet.
+
+## Aufbau
+
+- `custom_components/heating_control/model.py` – reine Logik ohne HA: Validierung, Tagestyp-Auflösung, Schaltpunkte
+- `manager.py` – Speicherung (`.storage/heizplan`), Minuten-Tick, Anwenden der Sollwerte, Nachsenden verlorener Befehle, Wandthermostat-Sync, externer Sensor → TRVZB (`number.*external_temperature*`, `select.*temperature_sensor*`)
+- `websocket.py` – API für die Karte: `heizplan/get|subscribe|save|set_today|set_manual|reset_manual`
+- `select.py` (Tagestyp heute, Wochenplan), `switch.py` (Aktiv), `sensor.py` (Sollwert je Raum)
+- `frontend/heating-control-card.js` – Dashboard-Karte, Vanilla-JS ohne Build, wird per `add_extra_js_url` automatisch geladen
+
+## Verhaltensregeln (bewusst so entschieden)
+
+- Manuelle Änderung (Karte oder Wandthermostat) gilt bis zum **nächsten Planblock**
+- Thermostat auf `off` wird nicht angefasst; `auto` wird auf `heat` gestellt
+- Nachsenden nur, wenn der Wert noch auf dem alten Stand steht (manuelle Änderungen am TRV werden nicht überschrieben)
+- Feiertag (Workday-Sensor aus) ersetzt den Tagestyp nur Mo–Fr
+- Räume hinzufügen/entfernen oder Tagestypen ändern → Config-Entry wird neu geladen
+
+## Entwickeln und testen
+
+```bash
+python3 -m venv venv && ./venv/bin/pip install pytest-homeassistant-custom-component
+./venv/bin/python -m pytest
+```
+
+Tests nutzen simulierte Thermostate (`tests/conftest.py`). Die Karte wurde mit einem Mock im Browser geprüft, noch nicht in einer echten HA-Instanz.
+
+## Offene Ideen
+
+- Unterstützung für einen Zigbee-Drehknopf (Moes/Tuya ERS-10TZBVK-AA) als günstige Alternative zum Wandthermostat
+- Praxistest mit echten TRVZB und dem Bosch-Raumthermostat

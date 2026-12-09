@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Heating Control",
+        "description": "Heizpläne mit Tagestypen einrichten. Räume, Thermostate und Zeitpläne verwaltest du danach in der Heating Control-Karte auf deinem Dashboard."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Heating Control ist bereits eingerichtet."
+    }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Heating Control",
+        "description": "Set up heating schedules with day types. Manage rooms, thermostats and schedules in the Heating Control card on your dashboard."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Heating Control is already set up."
+    }
+  }
+}
