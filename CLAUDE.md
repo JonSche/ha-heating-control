@@ -31,11 +31,11 @@ Repo: https://github.com/JonSche/ha-heating-control, Domain `heating_control`, K
 ## Entwickeln und testen
 
 ```bash
-python3 -m venv venv && ./venv/bin/pip install pytest-homeassistant-custom-component
+python3 -m venv venv && ./venv/bin/pip install -r requirements_test.txt
 ./venv/bin/python -m pytest
 ```
 
-Tests nutzen simulierte Thermostate (`tests/conftest.py`). Die Karte wurde mit einem Mock im Browser geprüft, noch nicht in einer echten HA-Instanz.
+Tests nutzen simulierte Thermostate (`tests/conftest.py`). GitHub Actions (`.github/workflows/tests.yml`) führt sie bei jedem PR und Push auf main aus. Die Karte wurde mit einem Mock im Browser geprüft, noch nicht in einer echten HA-Instanz.
 
 ## Offene Ideen
 
