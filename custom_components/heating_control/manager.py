@@ -39,16 +39,20 @@ from .const import (
     WALL_ECHO_WINDOW_S,
 )
 from .model import (
+    PERIOD_FORMAT,
     WEEKDAYS,
     ConfigError,
+    active_period,
     block_at,
     default_config,
-    effective_day_type,
+    parse_period_time,
     planned_day_type,
+    resolve_day_type,
     room_schedule,
     schedule_source,
     time_to_minutes,
     validate_config,
+    validate_periods,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -153,8 +157,21 @@ class HeatingControlManager:
                 return item["id"]
         return None
 
+    def _now_key(self) -> str:
+        """Jetzt als 'JJJJ-MM-TTTHH:MM' in lokaler Zeit (Format der Zeiträume)."""
+        return dt_util.now().strftime(PERIOD_FORMAT)
+
     def today_day_type(self) -> str:
-        return effective_day_type(self.config, dt_util.now().date(), self._workday_on())
+        return self.day_type_and_reason()[0]
+
+    def day_type_and_reason(self) -> tuple[str, str]:
+        """Gültiger Tagestyp und warum: period, override, holiday oder week."""
+        return resolve_day_type(
+            self.config, dt_util.now().date(), self._workday_on(), self._now_key()
+        )
+
+    def current_period(self) -> dict[str, str] | None:
+        return active_period(self.config, self._now_key())
 
     def room(self, room_id: str) -> dict[str, Any] | None:
         return next((r for r in self.config["rooms"] if r["id"] == room_id), None)
@@ -198,14 +215,18 @@ class HeatingControlManager:
     def status(self) -> dict[str, Any]:
         now = dt_util.now()
         planned, holiday = planned_day_type(self.config, now.date(), self._workday_on())
+        today, reason = self.day_type_and_reason()
         return {
             "date": now.date().isoformat(),
             "time": now.strftime("%H:%M"),
             "weekday": WEEKDAYS[now.weekday()],
-            "today": self.today_day_type(),
+            "today": today,
             "planned": planned,
             "holiday": holiday,
-            "override_active": self.today_day_type() != planned,
+            "reason": reason,
+            "override_active": reason == "override",
+            "period": self.current_period(),
+            "periods": list(self.config.get("periods") or []),
             "enabled": self.config["enabled"],
             "rooms": {room["id"]: self.room_status(room) for room in self.config["rooms"]},
         }
@@ -255,6 +276,41 @@ class HeatingControlManager:
         self.config["override"] = (
             None if day_type_id == planned else {"date": today.isoformat(), "day_type": day_type_id}
         )
+        await self._async_persist()
+        await self.async_evaluate()
+
+    async def async_set_period(self, start: str, end: str, day_type_id: str) -> None:
+        """Zeitraum (z. B. Urlaub) eintragen: das Profil gilt von Beginn bis Ende."""
+        if day_type_id not in {d["id"] for d in self.config["day_types"]}:
+            raise ConfigError(f"Unbekannter Tagestyp: {day_type_id}")
+        start = parse_period_time(start, "Beginn")
+        end = parse_period_time(end, "Ende")
+        if end <= self._now_key():
+            raise ConfigError("Das Ende liegt in der Vergangenheit")
+        periods = validate_periods(
+            [
+                *(self.config.get("periods") or []),
+                {"start": start, "end": end, "day_type": day_type_id},
+            ],
+            {d["id"] for d in self.config["day_types"]},
+        )
+        self.config["periods"] = periods
+        await self._async_persist()
+        await self.async_evaluate()
+
+    async def async_clear_period(self, start: str | None = None) -> None:
+        """Zeitraum löschen: den mit diesem Beginn, sonst den gerade laufenden."""
+        periods = list(self.config.get("periods") or [])
+        if start is None:
+            target = self.current_period()
+            if target is None:
+                raise ConfigError("Es läuft gerade kein Zeitraum")
+        else:
+            start = parse_period_time(start, "Beginn")
+            target = next((p for p in periods if p["start"] == start), None)
+            if target is None:
+                raise ConfigError("Kein Zeitraum mit diesem Beginn")
+        self.config["periods"] = [p for p in periods if p is not target]
         await self._async_persist()
         await self.async_evaluate()
 
@@ -324,6 +380,13 @@ class HeatingControlManager:
         if override and override["date"] < dt_util.now().date().isoformat():
             self.config["override"] = None
             await self._store.async_save(self.config)
+        # Beendete Zeiträume wegräumen (das Ende gilt als schon vorbei)
+        periods = self.config.get("periods") or []
+        remaining = [p for p in periods if p["end"] > self._now_key()]
+        if len(remaining) != len(periods):
+            self.config["periods"] = remaining
+            await self._store.async_save(self.config)
+            async_dispatcher_send(self.hass, SIGNAL_UPDATED)
         changed = await self.async_evaluate()
         await self._async_refresh_external_temps()
         if changed:

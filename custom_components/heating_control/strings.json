@@ -9,5 +9,35 @@
     "abort": {
       "single_instance_allowed": "Heating Control ist bereits eingerichtet."
     }
+  },
+  "services": {
+    "set_period": {
+      "name": "Zeitraum festlegen",
+      "description": "Setzt für alle Räume ein Profil (z. B. Abwesend) von einem Beginn bis zu einem Ende, etwa für einen Urlaub.",
+      "fields": {
+        "start": {
+          "name": "Beginn",
+          "description": "Ab wann das Profil gilt."
+        },
+        "end": {
+          "name": "Ende",
+          "description": "Bis wann das Profil gilt. Danach gilt wieder der normale Plan."
+        },
+        "profile": {
+          "name": "Profil",
+          "description": "Name oder ID des Profils. Ohne Angabe: Abwesend."
+        }
+      }
+    },
+    "clear_period": {
+      "name": "Zeitraum löschen",
+      "description": "Löscht den laufenden Zeitraum oder, mit Beginn, einen kommenden.",
+      "fields": {
+        "start": {
+          "name": "Beginn",
+          "description": "Beginn des zu löschenden Zeitraums. Ohne Angabe: der laufende."
+        }
+      }
+    }
   }
 }

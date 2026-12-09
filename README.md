@@ -69,6 +69,7 @@ Falls die Karte nach dem Update nicht erscheint: Browser-Cache leeren bzw. App n
 | Thermostat steht auf **Auto** (eigener Gerätezeitplan) | wird auf **Heizen** umgestellt, damit sich die Pläne nicht in die Quere kommen |
 | Sollwert direkt am Heizkörperthermostat gedreht | bleibt bis zum nächsten Zeitblock |
 | Thermostat nicht erreichbar | Sollwert wird bis zu dreimal im Abstand von 90 Sekunden nachgesendet, sonst beim nächsten Blockwechsel |
+| Zeitraum (Urlaub) läuft | Das gewählte Profil (Standard „Abwesend“) gilt in allen Räumen von Beginn bis Ende und überstimmt „Profil heute“ und Feiertage; ab dem Ende gilt wieder der normale Plan |
 | Schalter **Aktiv** aus | Heating Control sendet nichts mehr; beim Einschalten wird der Plan sofort angewendet |
 
 ## Entitäten
@@ -77,6 +78,14 @@ Falls die Karte nach dem Update nicht erscheint: Browser-Cache leeren bzw. App n
 - `select.heating_control_wochenplan_<tag>` – Wochenplan
 - `switch.heating_control_aktiv`
 - `sensor.heating_control_<raum>_sollwert` – aktueller Sollwert mit nächster Änderung als Attribute
+- `binary_sensor.heating_control_urlaub` – an, solange ein Zeitraum läuft (Attribute: Beginn, Ende, Profil, kommende Zeiträume)
+
+## Aktionen für Automationen
+
+- `heating_control.set_period` – Beginn, Ende und optional Profil (ohne Angabe „Abwesend“)
+- `heating_control.clear_period` – löscht den laufenden Zeitraum oder, mit Beginn, einen kommenden
+
+Zeiträume legst du auf der Seite **Heizung** unter „Profil heute“ → „Zeitraum planen“ an. Sie dürfen sich nicht überschneiden (höchstens 20) und verschwinden nach dem Ende von selbst.
 
 ## Entwicklung
 

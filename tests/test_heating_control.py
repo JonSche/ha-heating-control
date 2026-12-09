@@ -18,10 +18,13 @@ from custom_components.heating_control.const import DOMAIN
 from custom_components.heating_control.model import (
     ConfigError,
     block_at,
+    active_period,
     default_config,
     effective_day_type,
+    resolve_day_type,
     room_schedule,
     validate_config,
+    validate_periods,
 )
 
 MONDAY_0530 = "2026-12-07 05:30:00+01:00"
@@ -115,6 +118,69 @@ def test_block_at():
     assert block_at(points, 5 * 60 + 59)[0]["temp"] == 17
     current, following = block_at(points, 6 * 60)
     assert current["temp"] == 20 and following is None
+
+
+def test_period_validation():
+    ids = {"buero", "abwesend"}
+    ok = validate_periods(
+        [
+            {"start": "2026-12-20T08:00", "end": "2026-12-27T14:00", "day_type": "abwesend"},
+            {"start": "2026-12-10T08:00", "end": "2026-12-12T08:00", "day_type": "abwesend"},
+            {"start": "2026-12-01T08:00", "end": "2026-12-02T08:00", "day_type": "gibtsnicht"},
+        ],
+        ids,
+    )
+    assert [p["start"] for p in ok] == ["2026-12-10T08:00", "2026-12-20T08:00"]  # sortiert, unbekanntes Profil entfällt
+    assert validate_periods(None, ids) == []
+    with pytest.raises(ConfigError):  # Ende vor Beginn
+        validate_periods([{"start": "2026-12-20T08:00", "end": "2026-12-20T08:00", "day_type": "abwesend"}], ids)
+    with pytest.raises(ConfigError):  # ungültiges Datum
+        validate_periods([{"start": "morgen", "end": "2026-12-20T08:00", "day_type": "abwesend"}], ids)
+    with pytest.raises(ConfigError):  # Überschneidung
+        validate_periods(
+            [
+                {"start": "2026-12-10T08:00", "end": "2026-12-12T08:00", "day_type": "abwesend"},
+                {"start": "2026-12-11T08:00", "end": "2026-12-13T08:00", "day_type": "buero"},
+            ],
+            ids,
+        )
+    # Aneinandergrenzende Zeiträume sind erlaubt
+    validate_periods(
+        [
+            {"start": "2026-12-10T08:00", "end": "2026-12-12T08:00", "day_type": "abwesend"},
+            {"start": "2026-12-12T08:00", "end": "2026-12-13T08:00", "day_type": "buero"},
+        ],
+        ids,
+    )
+    with pytest.raises(ConfigError):
+        validate_periods(
+            [
+                {"start": f"2026-12-{d:02d}T08:00", "end": f"2026-12-{d:02d}T09:00", "day_type": "buero"}
+                for d in range(1, 22)
+            ],
+            ids,
+        )
+
+
+def test_period_takes_precedence():
+    cfg = validate_config(
+        {
+            **default_config(),
+            "workday_entity": "binary_sensor.workday_sensor",
+            "periods": [{"start": "2026-12-07T06:00", "end": "2026-12-09T14:00", "day_type": "abwesend"}],
+        }
+    )
+    monday = date(2026, 12, 7)
+    assert active_period(cfg, "2026-12-07T05:59") is None
+    assert active_period(cfg, "2026-12-07T06:00")["day_type"] == "abwesend"  # Beginn gilt schon
+    assert active_period(cfg, "2026-12-09T14:00") is None  # Ende gilt nicht mehr
+    assert resolve_day_type(cfg, monday, True, "2026-12-07T05:59") == ("buero", "week")
+    assert resolve_day_type(cfg, monday, False, "2026-12-07T05:59") == ("wochenende", "holiday")
+    assert resolve_day_type(cfg, monday, True, "2026-12-07T06:00") == ("abwesend", "period")
+    # „Nur heute“ und Feiertag werden vom Zeitraum überstimmt
+    cfg["override"] = {"date": monday.isoformat(), "day_type": "homeoffice"}
+    assert resolve_day_type(cfg, monday, False, "2026-12-07T12:00") == ("abwesend", "period")
+    assert resolve_day_type(cfg, date(2026, 12, 9), True, "2026-12-09T14:00") == ("buero", "week")
 
 
 # ---------------------------------------------------------------- Integration
@@ -611,3 +677,144 @@ async def test_sidebar_panel_registered_once_and_removed(hass, freezer, fake):
         await hass.config_entries.async_remove(entry.entry_id)
         await hass.async_block_till_done()
         assert removed == [PANEL_URL_PATH]
+
+
+async def test_period_applies_and_ends_on_the_minute(hass, freezer, fake):
+    fake.add_climate("climate.trv_wz")
+    entry = await setup(hass, freezer, [room()])
+    manager = entry.runtime_data
+    assert hass.states.get("binary_sensor.heating_control_urlaub").state == "off"
+
+    await manager.async_set_period("2026-12-07T06:00", "2026-12-07T08:30", "abwesend")
+    await hass.async_block_till_done()
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 17.0  # 05:30, noch nicht
+
+    await tick(hass, freezer, "2026-12-07 06:00:00+01:00")
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 16.0  # statt Büro 20 °C
+    urlaub = hass.states.get("binary_sensor.heating_control_urlaub")
+    assert urlaub.state == "on" and urlaub.attributes["profil"] == "Abwesend"
+    assert hass.states.get("select.heating_control_tagestyp_heute").state == "Abwesend"
+
+    # Ein während des Zeitraums gesetzter Wert gilt wie üblich bis zum nächsten Planblock
+    await manager.async_set_manual("wohnzimmer", 22)
+    await hass.async_block_till_done()
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 22.0
+
+    await tick(hass, freezer, "2026-12-07 08:30:00+01:00")
+    # Zeitraum vorbei und weggeräumt: wieder der Büro-Plan (ab 08:00 17 °C)
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 17.0
+    assert hass.states.get("binary_sensor.heating_control_urlaub").state == "off"
+    assert manager.config["periods"] == []
+
+
+async def test_period_start_clears_manual_value(hass, freezer, fake):
+    fake.add_climate("climate.trv_wz")
+    entry = await setup(hass, freezer, [room()], when="2026-12-07 10:00:00+01:00")
+    manager = entry.runtime_data
+    await manager.async_set_manual("wohnzimmer", 23)
+    await hass.async_block_till_done()
+    await manager.async_set_period("2026-12-07T12:00", "2026-12-08T12:00", "abwesend")
+    await tick(hass, freezer, "2026-12-07 12:00:00+01:00")
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 16.0
+
+
+async def test_period_clear_and_validation(hass, freezer, fake):
+    fake.add_climate("climate.trv_wz")
+    entry = await setup(hass, freezer, [room()])
+    manager = entry.runtime_data
+    with pytest.raises(ConfigError):
+        await manager.async_clear_period()  # es läuft keiner
+    with pytest.raises(ConfigError):
+        await manager.async_set_period("2026-12-06T06:00", "2026-12-07T05:00", "abwesend")  # vorbei
+    with pytest.raises(ConfigError):
+        await manager.async_set_period("2026-12-08T06:00", "2026-12-09T06:00", "gibtsnicht")
+    await manager.async_set_period("2026-12-08T06:00", "2026-12-09T06:00", "abwesend")
+    with pytest.raises(ConfigError):
+        await manager.async_set_period("2026-12-08T20:00", "2026-12-10T06:00", "abwesend")  # überschneidet
+    with pytest.raises(ConfigError):
+        await manager.async_clear_period("2026-12-01T06:00")
+    await manager.async_clear_period("2026-12-08T06:00")
+    assert manager.config["periods"] == []
+
+    # Läuft einer, beendet „ohne Beginn“ genau diesen und der Plan gilt sofort wieder
+    await manager.async_set_period("2026-12-07T05:00", "2026-12-08T06:00", "abwesend")
+    await hass.async_block_till_done()
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 16.0
+    await manager.async_clear_period()
+    await hass.async_block_till_done()
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 17.0
+
+
+async def test_period_survives_restart(hass, freezer, fake):
+    fake.add_climate("climate.trv_wz")
+    entry = await setup(hass, freezer, [room()])
+    await entry.runtime_data.async_set_period("2026-12-10T08:00", "2026-12-12T08:00", "abwesend")
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.config["periods"] == [
+        {"start": "2026-12-10T08:00", "end": "2026-12-12T08:00", "day_type": "abwesend"}
+    ]
+    sensor = hass.states.get("binary_sensor.heating_control_urlaub")
+    assert sensor.state == "off"
+    assert sensor.attributes["kommende_zeitraeume"][0]["profil"] == "Abwesend"
+
+
+async def test_period_services(hass, freezer, fake):
+    from homeassistant.exceptions import ServiceValidationError
+
+    fake.add_climate("climate.trv_wz")
+    entry = await setup(hass, freezer, [room()])
+    await hass.services.async_call(
+        DOMAIN,
+        "set_period",
+        {"start": "2026-12-07 06:00:00", "end": "2026-12-07 09:00:00"},  # ohne Profil: Abwesend
+        blocking=True,
+    )
+    assert entry.runtime_data.config["periods"][0]["day_type"] == "abwesend"
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN,
+            "set_period",
+            {"start": "2026-12-08 06:00:00", "end": "2026-12-08 09:00:00", "profile": "Nirgendwo"},
+            blocking=True,
+        )
+    with pytest.raises(ServiceValidationError):  # überschneidet
+        await hass.services.async_call(
+            DOMAIN,
+            "set_period",
+            {"start": "2026-12-07 08:00:00", "end": "2026-12-07 10:00:00", "profile": "Büro"},
+            blocking=True,
+        )
+    await hass.services.async_call(
+        DOMAIN, "clear_period", {"start": "2026-12-07 06:00:00"}, blocking=True
+    )
+    assert entry.runtime_data.config["periods"] == []
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(DOMAIN, "clear_period", {}, blocking=True)
+
+
+async def test_period_websocket(hass, freezer, fake, hass_ws_client):
+    fake.add_climate("climate.trv_wz")
+    client = await hass_ws_client(hass)
+    await setup(hass, freezer, [room()])
+    await client.send_json_auto_id(
+        {
+            "type": "heating_control/set_period",
+            "start": "2026-12-07T06:00",
+            "end": "2026-12-07T09:00",
+            "day_type": "abwesend",
+        }
+    )
+    assert (await client.receive_json())["success"]
+    await client.send_json_auto_id({"type": "heating_control/get"})
+    status = (await client.receive_json())["result"]["status"]
+    assert status["periods"][0]["end"] == "2026-12-07T09:00"
+    assert status["period"] is None and status["reason"] == "week"
+    await client.send_json_auto_id(
+        {"type": "heating_control/set_period", "start": "x", "end": "y", "day_type": "abwesend"}
+    )
+    assert not (await client.receive_json())["success"]
+    await client.send_json_auto_id({"type": "heating_control/clear_period", "start": "2026-12-07T06:00"})
+    assert (await client.receive_json())["success"]
+    await client.send_json_auto_id({"type": "heating_control/clear_period"})
+    assert not (await client.receive_json())["success"]  # keiner läuft
