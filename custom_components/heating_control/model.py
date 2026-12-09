@@ -128,12 +128,10 @@ def _check_points(raw: Any, where: str) -> list[dict[str, Any]]:
         raise ConfigError(f"{where}: doppelte Uhrzeit")
     if times[0] != "00:00":
         raise ConfigError(f"{where}: der erste Schaltpunkt muss um 00:00 liegen")
-    # Aufeinanderfolgende gleiche Temperaturen zusammenfassen
-    merged = [points[0]]
-    for point in points[1:]:
-        if point["temp"] != merged[-1]["temp"]:
-            merged.append(point)
-    return merged
+    # Gleiche Folgewerte bewusst NICHT zusammenfassen: Beim Bearbeiten entsteht ein neuer
+    # Schaltpunkt mit der Temperatur davor, und beim Durchtippen kann ein Wert kurz gleich dem
+    # Nachbarn sein. Zusammenfassen ließ solche Punkte nach dem Speichern verschwinden.
+    return points
 
 
 def validate_config(raw: Any) -> dict[str, Any]:
