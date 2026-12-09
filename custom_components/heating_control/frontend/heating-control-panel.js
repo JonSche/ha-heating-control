@@ -56,8 +56,9 @@ class HeatingControlPanel extends HTMLElement {
     this._titleEl = root.querySelector(".title");
     this._titleEl.textContent = this._panel?.title || "Heizung";
     this._card = document.createElement("heating-control-card");
-    // Die Seite hat bereits eine Überschrift, deshalb ohne Kartentitel
-    this._card.setConfig({ title: "" });
+    // Die Seite hat bereits eine Überschrift, deshalb ohne Kartentitel;
+    // Raumansicht über #raum in der Adresse, damit die Zurück-Taste funktioniert
+    this._card.setConfig({ title: "", history: true });
     root.querySelector(".content").appendChild(this._card);
   }
 }

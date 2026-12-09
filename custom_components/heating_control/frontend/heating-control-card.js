@@ -1,4 +1,5 @@
-/* Heating Control-Karte – Heizpläne mit Tagestypen. Keine externen Abhängigkeiten. */
+/* Heating Control-Karte – Raumübersicht, Raumansicht und Heizpläne pro Profil.
+   Keine externen Abhängigkeiten. Im Code heißen Profile weiterhin „day_types“. */
 
 const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const WEEKDAY_LABELS = {
@@ -7,12 +8,16 @@ const WEEKDAY_LABELS = {
 };
 const ALL_SECTIONS = ["today", "rooms", "week", "settings"];
 const MIN_T = 4, MAX_T = 35;
+// So lange nach dem letzten Tipp auf −/+ warten, bevor der Sollwert gesendet wird
+const MANUAL_DEBOUNCE_MS = 800;
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
 }[c]));
 const toMin = (t) => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
-const fmtT = (v) => (v == null || Number.isNaN(v) ? "–" : `${Number(v).toFixed(1).replace(".", ",")} °`);
+const num = (v) => (v == null || Number.isNaN(Number(v)) ? null : Number(v));
+const fmtN = (v) => (num(v) == null ? "–" : Number(v).toFixed(1).replace(".", ","));
+const fmtT = (v) => (num(v) == null ? "–" : `${fmtN(v)} °`);
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const slug = (name, taken) => {
   let base = name.toLowerCase()
@@ -25,6 +30,7 @@ const slug = (name, taken) => {
 // Farbe von kühl (blau) über neutral nach warm (orange/rot)
 const STOPS = [[16, [61, 127, 214]], [18.5, [138, 160, 190]], [20.5, [240, 160, 48]], [23, [226, 84, 42]]];
 const tempColor = (t) => {
+  if (num(t) == null) return "var(--divider-color)";
   if (t <= STOPS[0][0]) return `rgb(${STOPS[0][1]})`;
   for (let i = 1; i < STOPS.length; i++) {
     const [t1, c1] = STOPS[i], [t0, c0] = STOPS[i - 1];
@@ -35,6 +41,7 @@ const tempColor = (t) => {
   }
   return `rgb(${STOPS[STOPS.length - 1][1]})`;
 };
+const FLAME = `<svg viewBox="0 0 24 24" class="flame" aria-label="heizt"><path fill="currentColor" d="M17.66 11.2c-.23-.3-.51-.56-.77-.82-.67-.6-1.43-1.03-2.07-1.66C13.33 7.26 13 4.85 13.95 3c-.95.23-1.78.75-2.49 1.32-2.59 2.08-3.61 5.75-2.39 8.9.04.1.08.2.08.33 0 .22-.15.42-.35.5-.23.1-.47.04-.66-.12a.58.58 0 0 1-.14-.17c-1.13-1.43-1.31-3.48-.55-5.12C5.78 10 4.87 12.3 5 14.47c.06.5.12 1 .29 1.5.14.6.41 1.2.71 1.73 1.08 1.73 2.95 2.97 4.96 3.22 2.14.27 4.43-.12 6.07-1.6 1.83-1.66 2.47-4.32 1.53-6.6l-.13-.26c-.21-.46-.77-1.26-.77-1.26z"/></svg>`;
 
 class HeatingControlCard extends HTMLElement {
   constructor() {
@@ -46,18 +53,22 @@ class HeatingControlCard extends HTMLElement {
     this._dirty = false;
     this._saveTimer = null;
     this._saveState = "";     // "", "saving", "saved", "error:<text>"
-    this._open = {};          // aufgeklappte Räume
-    this._tab = {};           // gewählter Tagestyp pro Raum
-    this._editRoom = null;    // Raum in den Einstellungen
+    this._view = null;        // null = Übersicht, sonst Raum-ID
+    this._tab = {};           // gewähltes Profil pro Raum (Heizplan)
+    this._roomSettings = {};  // Raum-Einstellungen aufgeklappt
     this._settingsOpen = false;
+    this._pendingManual = {}; // Raum-ID -> Sollwert, der gleich gesendet wird
+    this._manualTimer = {};
     this._sig = "";
     this._pendingRender = false;
+    this._onPop = () => this._syncFromLocation();
   }
 
   static getStubConfig() { return {}; }
 
   setConfig(config) {
-    this._config = { title: "Heizung", sections: ALL_SECTIONS, ...config };
+    // history: true → Raumansicht über die Adresse (#raum), Zurück-Taste funktioniert
+    this._config = { title: "Heizung", sections: ALL_SECTIONS, history: false, ...config };
     this._render();
   }
 
@@ -75,17 +86,24 @@ class HeatingControlCard extends HTMLElement {
     }
   }
 
-  connectedCallback() { if (this._hass && !this._unsub) this._subscribe(); }
+  connectedCallback() {
+    if (this._hass && !this._unsub) this._subscribe();
+    if (this._config.history) window.addEventListener("popstate", this._onPop);
+  }
 
   disconnectedCallback() {
     if (this._unsub) { this._unsub.then((u) => u && u()).catch(() => {}); this._unsub = null; }
+    window.removeEventListener("popstate", this._onPop);
   }
 
   async _subscribe() {
     if (!this._hass || this._unsub) return;
     this._unsub = this._hass.connection.subscribeMessage((msg) => {
+      const first = !this._data;
       this._data = msg;
       if (!this._dirty) this._draft = clone(msg.config);
+      if (first) this._syncFromLocation(false);
+      if (this._view && !this._room(this._view)) this._view = null;
       this._render();
     }, { type: "heating_control/subscribe" }).catch((err) => {
       this._error = err && err.message ? err.message : "Heating Control ist nicht eingerichtet";
@@ -105,8 +123,42 @@ class HeatingControlCard extends HTMLElement {
     }
     return ids.map((id) => {
       const s = this._hass.states[id];
-      return s ? `${s.state}|${s.attributes.current_temperature}|${s.attributes.temperature}` : "x";
+      if (!s) return "x";
+      const a = s.attributes;
+      return `${s.state}|${a.current_temperature}|${a.temperature}|${a.hvac_action}`;
     }).join(";");
+  }
+
+  // ------------------------------------------------------------ Navigation
+
+  _syncFromLocation(render = true) {
+    if (!this._config.history) return;
+    const id = decodeURIComponent((location.hash || "").slice(1));
+    const next = id && this._draft && this._room(id) ? id : null;
+    if (next !== this._view) {
+      this._view = next;
+      if (render) this._render();
+    }
+  }
+
+  _openRoom(id, settings = false) {
+    this._view = id;
+    if (settings) this._roomSettings[id] = true;
+    if (this._config.history) {
+      history.pushState(history.state, "", `${location.pathname}${location.search}#${encodeURIComponent(id)}`);
+    }
+    this._render();
+    this.scrollIntoView({ block: "start" });
+    window.scrollTo({ top: 0 });
+  }
+
+  _closeRoom() {
+    if (this._config.history && location.hash) {
+      history.back();   // popstate setzt die Ansicht zurück
+      return;
+    }
+    this._view = null;
+    this._render();
   }
 
   // ------------------------------------------------------------ Server
@@ -135,8 +187,22 @@ class HeatingControlCard extends HTMLElement {
   }
 
   async _ws(msg) {
-    try { await this._hass.callWS(msg); }
-    catch (err) { this._saveState = `error:${err.message || err}`; this._render(); }
+    try { await this._hass.callWS(msg); return true; }
+    catch (err) { this._saveState = `error:${err.message || err}`; this._render(); return false; }
+  }
+
+  _bumpManual(room, delta) {
+    const t0 = this._target(room);
+    const t = Math.max(MIN_T, Math.min(MAX_T, (t0 ?? 20) + delta));
+    this._pendingManual[room.id] = t;
+    this._render();
+    clearTimeout(this._manualTimer[room.id]);
+    this._manualTimer[room.id] = setTimeout(async () => {
+      await this._ws({ type: "heating_control/set_manual", room_id: room.id, temperature: t });
+      // Anzeige erst freigeben, wenn kein neuerer Tipp dazwischenkam
+      if (this._pendingManual[room.id] === t) delete this._pendingManual[room.id];
+      this._render();
+    }, MANUAL_DEBOUNCE_MS);
   }
 
   // ------------------------------------------------------------ Hilfen
@@ -144,13 +210,46 @@ class HeatingControlCard extends HTMLElement {
   _dtName(id) { return (this._draft.day_types.find((d) => d.id === id) || { name: id }).name; }
   _state(id) { return id && this._hass ? this._hass.states[id] : undefined; }
   _friendly(id) { const s = this._state(id); return (s && s.attributes.friendly_name) || id; }
+  _room(id) { return this._draft && this._draft.rooms.find((r) => r.id === id); }
+  _rs(room) { return (this._data && this._data.status.rooms || {})[room.id] || {}; }
+
+  _target(room) {
+    if (this._pendingManual[room.id] != null) return this._pendingManual[room.id];
+    const st = this._rs(room);
+    return st.target ?? st.planned ?? null;
+  }
+
+  _isManual(room) {
+    return this._pendingManual[room.id] != null || this._rs(room).manual != null;
+  }
 
   _roomTemp(room) {
-    const st = this._data && this._data.status.rooms[room.id];
-    if (st && st.current_temperature != null) return st.current_temperature;
+    const st = this._rs(room);
+    if (st.current_temperature != null) return st.current_temperature;
     const vals = room.climate_entities.map((id) => this._state(id))
-      .filter(Boolean).map((s) => Number(s.attributes.current_temperature)).filter((v) => !Number.isNaN(v));
+      .filter(Boolean).map((s) => num(s.attributes.current_temperature)).filter((v) => v != null);
     return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+  }
+
+  // Zustand der Thermostate eines Raums
+  _roomHw(room) {
+    const states = room.climate_entities.map((id) => this._state(id));
+    return {
+      none: !room.climate_entities.length,
+      unavailable: states.filter((s) => !s || s.state === "unavailable").length,
+      off: states.length > 0 && states.every((s) => s && s.state === "off"),
+      heating: states.some((s) => s && s.attributes.hvac_action === "heating"),
+    };
+  }
+
+  _roomSub(room) {
+    const st = this._rs(room);
+    const hw = this._roomHw(room);
+    if (hw.none) return "kein Thermostat zugeordnet";
+    if (hw.off) return "Thermostat aus";
+    if (!this._draft.enabled) return "pausiert";
+    if (this._isManual(room)) return st.next_change ? `manuell bis ${st.next_change}` : "manuell bis Mitternacht";
+    return st.next_change ? `ab ${st.next_change}: ${fmtT(st.next_temp)}` : "bis Mitternacht";
   }
 
   _entities(domain, filter) {
@@ -177,25 +276,27 @@ class HeatingControlCard extends HTMLElement {
     }
     let body;
     if (this._error) body = `<div class="msg warn">${esc(this._error)}</div>`;
-    else if (!this._draft) body = `<div class="msg">Lade …</div>`;
+    else if (!this._draft || !this._data) body = `<div class="msg">Lade …</div>`;
+    else if (this._view && this._room(this._view)) body = this._renderRoomView(this._room(this._view));
     else {
       const s = this._config.sections || ALL_SECTIONS;
       body = [
-        s.includes("today") ? this._renderToday() : "",
+        s.includes("today") ? this._renderProfile() : "",
         s.includes("rooms") ? this._renderRooms() : "",
         s.includes("week") ? this._renderWeek() : "",
         s.includes("settings") ? this._renderSettings() : "",
       ].join("");
     }
+    const title = this._config.title;
     this.shadowRoot.innerHTML = `<style>${STYLE}</style>
       <ha-card>
-        <div class="head">
-          <div class="title">${esc(this._config.title)}</div>
+        ${title || this._draft ? `<div class="head">
+          <div class="title">${esc(title)}</div>
           ${this._renderSaveState()}
           ${this._draft ? `<label class="switch" title="Heating Control aktiv">
             <input type="checkbox" data-act="enabled" ${this._draft.enabled ? "checked" : ""}>
             <span>${this._draft.enabled ? "Aktiv" : "Pausiert"}</span></label>` : ""}
-        </div>
+        </div>` : ""}
         ${body}
       </ha-card>`;
     this._bind();
@@ -210,17 +311,19 @@ class HeatingControlCard extends HTMLElement {
     return `<span class="save"></span>`;
   }
 
-  _renderToday() {
+  // ---------- Übersicht
+
+  _renderProfile() {
     const st = this._data.status;
     const chips = this._draft.day_types.map((d) => `
-      <button class="chip ${d.id === st.today ? "on" : ""}" data-act="today" data-id="${esc(d.id)}">${esc(d.name)}</button>`).join("");
+      <button class="seg-btn ${d.id === st.today ? "on" : ""}" data-act="today" data-id="${esc(d.id)}">${esc(d.name)}</button>`).join("");
     let hint = `${WEEKDAY_LABELS[st.weekday]} · laut Wochenplan: ${esc(this._dtName(st.planned))}`;
     if (st.holiday) hint += " (Feiertag)";
+    if (st.override_active) hint += ` · gilt bis Mitternacht · <a href="#" data-act="today" data-id="${esc(st.planned)}">zurück zum Wochenplan</a>`;
     return `<section>
-      <h3>Heute</h3>
-      <div class="chips">${chips}</div>
-      <div class="hint">${hint}${st.override_active
-        ? ` · <a href="#" data-act="today" data-id="${esc(st.planned)}">zurücksetzen</a>` : ""}</div>
+      <h3>Profil heute</h3>
+      <div class="segmented">${chips}</div>
+      <div class="hint">${hint}</div>
     </section>`;
   }
 
@@ -228,41 +331,83 @@ class HeatingControlCard extends HTMLElement {
     if (!this._draft.rooms.length) {
       return `<section><h3>Räume</h3><div class="msg">Noch keine Räume. Lege unten unter „Einstellungen“ deinen ersten Raum an.</div></section>`;
     }
-    const rows = this._draft.rooms.map((room) => this._renderRoom(room)).join("");
-    return `<section><h3>Räume</h3>${rows}</section>`;
+    const tiles = this._draft.rooms.map((room) => this._renderTile(room)).join("");
+    return `<section><h3>Räume</h3><div class="grid">${tiles}</div></section>`;
   }
 
-  _renderRoom(room) {
-    const st = (this._data.status.rooms || {})[room.id] || {};
-    const open = !!this._open[room.id];
-    const target = st.target ?? st.planned;
-    const unavailable = room.climate_entities.filter((id) => {
-      const s = this._state(id); return !s || s.state === "unavailable";
-    });
-    const off = room.climate_entities.length && room.climate_entities.every((id) => {
-      const s = this._state(id); return s && s.state === "off";
-    });
-    let sub = st.next_change ? `ab ${st.next_change}: ${fmtT(st.next_temp)}` : "bis Mitternacht";
-    if (off) sub = "Thermostat aus";
-    if (!room.climate_entities.length) sub = "kein Thermostat zugeordnet";
-    return `<div class="room ${open ? "open" : ""}">
-      <div class="room-row">
-        <button class="room-name" data-act="toggle" data-room="${esc(room.id)}">
-          <span class="arrow">${open ? "▾" : "▸"}</span>
-          <span><b>${esc(room.name)}</b><small>${esc(sub)}${unavailable.length ? " · ⚠ nicht erreichbar" : ""}</small></span>
-        </button>
-        <div class="now">
-          <span class="cur" title="Raumtemperatur">${fmtT(this._roomTemp(room))}</span>
-          <div class="setp ${st.manual != null ? "manual" : ""}">
-            <button data-act="manual" data-room="${esc(room.id)}" data-d="-0.5" aria-label="kälter">−</button>
-            <span title="${st.manual != null ? "manuell bis zum nächsten Zeitblock" : "laut Plan"}">${fmtT(target)}</span>
-            <button data-act="manual" data-room="${esc(room.id)}" data-d="0.5" aria-label="wärmer">+</button>
+  _renderTile(room) {
+    const target = this._target(room);
+    const hw = this._roomHw(room);
+    const manual = this._isManual(room);
+    const dim = hw.off || hw.none || !this._draft.enabled;
+    return `<button class="tile ${dim ? "dim" : ""}" data-act="open" data-room="${esc(room.id)}" style="--accent:${tempColor(target)}">
+      <div class="tile-top">
+        <span class="tile-name">${esc(room.name)}</span>
+        ${hw.heating ? FLAME : ""}
+        ${hw.unavailable ? `<span class="warn-dot" title="${hw.unavailable} Thermostat(e) nicht erreichbar">!</span>` : ""}
+      </div>
+      <div class="tile-temps">
+        <div class="ist"><div><span class="big">${fmtN(this._roomTemp(room))}</span><span class="unit">°C</span></div><small>Ist</small></div>
+        <div class="soll ${manual ? "manual" : ""}"><span class="pill">${fmtT(target)}</span><small>${manual ? "Soll · manuell" : "Soll"}</small></div>
+      </div>
+      <div class="tile-sub">${esc(this._roomSub(room))}</div>
+    </button>`;
+  }
+
+  // ---------- Raumansicht
+
+  _renderRoomView(room) {
+    const st = this._rs(room);
+    const target = this._target(room);
+    const manual = this._isManual(room);
+    const hw = this._roomHw(room);
+    const profile = this._dtName(this._data.status.today);
+    let status;
+    if (hw.none) status = "Noch kein Thermostat zugeordnet, siehe Raum-Einstellungen unten.";
+    else if (hw.off) status = "Alle Thermostate stehen auf Aus und werden nicht angesteuert.";
+    else if (!this._draft.enabled) status = "Heating Control ist pausiert.";
+    else if (manual) {
+      status = `Manuell ${fmtT(target)} bis ${st.next_change || "Mitternacht"}, danach wieder laut Plan (${esc(profile)}).
+        <a href="#" data-act="reset" data-room="${esc(room.id)}">Zurück zum Plan</a>`;
+    } else {
+      status = `Laut Plan „${esc(profile)}“${st.next_change ? `, ab ${st.next_change} ${fmtT(st.next_temp)}` : " bis Mitternacht"}.`;
+    }
+
+    const trvs = room.climate_entities.map((id) => {
+      const s = this._state(id);
+      const a = s ? s.attributes : {};
+      let state = "nicht gefunden";
+      if (s && s.state === "unavailable") state = "nicht erreichbar";
+      else if (s) state = `${fmtT(a.current_temperature)} · Soll ${fmtT(a.temperature)}${s.state === "off" ? " · aus" : ""}`;
+      return `<div class="trv ${!s || s.state === "unavailable" ? "bad" : ""}">
+        <span>${esc(this._friendly(id))}</span>
+        <span class="trv-state">${a.hvac_action === "heating" ? FLAME : ""}${esc(state)}</span>
+      </div>`;
+    }).join("");
+
+    return `<div class="room-head">
+        <button class="back" data-act="back" aria-label="Zurück zur Übersicht">‹</button>
+        <div class="room-title">${esc(room.name)}</div>
+      </div>
+      <section class="control" style="--accent:${tempColor(target)}">
+        <div class="ctl-ist">
+          <small>Raumtemperatur</small>
+          <div><span class="huge">${fmtN(this._roomTemp(room))}</span><span class="unit">°C</span></div>
+          ${hw.heating ? `<div class="heating">${FLAME} heizt</div>` : ""}
+        </div>
+        <div class="ctl-soll ${manual ? "manual" : ""}">
+          <small>Solltemperatur</small>
+          <div class="dial">
+            <button data-act="bump" data-room="${esc(room.id)}" data-d="-0.5" aria-label="kälter">−</button>
+            <span class="dial-val">${fmtN(target)}<span class="unit">°C</span></span>
+            <button data-act="bump" data-room="${esc(room.id)}" data-d="0.5" aria-label="wärmer">+</button>
           </div>
         </div>
-      </div>
-      ${st.manual != null ? `<div class="hint manual-hint">Manuell ${fmtT(st.manual)} bis zum nächsten Zeitblock · <a href="#" data-act="reset" data-room="${esc(room.id)}">zurück zum Plan</a></div>` : ""}
-      ${open ? this._renderEditor(room) : ""}
-    </div>`;
+      </section>
+      <div class="hint status">${status}</div>
+      ${trvs ? `<div class="trvs">${trvs}</div>` : ""}
+      ${this._renderEditor(room)}
+      ${this._renderRoomSettings(room)}`;
   }
 
   _renderEditor(room) {
@@ -270,7 +415,7 @@ class HeatingControlCard extends HTMLElement {
     const tab = this._tab[room.id] || st.today;
     const points = room.schedules[tab] || [];
     const tabs = this._draft.day_types.map((d) => `
-      <button class="tab ${d.id === tab ? "on" : ""}" data-act="tab" data-room="${esc(room.id)}" data-id="${esc(d.id)}">${esc(d.name)}</button>`).join("");
+      <button class="tab ${d.id === tab ? "on" : ""}" data-act="tab" data-room="${esc(room.id)}" data-id="${esc(d.id)}">${esc(d.name)}${d.id === st.today ? " ·&nbsp;heute" : ""}</button>`).join("");
 
     // Zeitleiste
     const segs = points.map((p, i) => {
@@ -294,11 +439,12 @@ class HeatingControlCard extends HTMLElement {
       </div>`).join("");
 
     const copyOpts = this._draft.day_types.filter((d) => d.id !== tab)
-      .map((d) => `<option value="t:${esc(d.id)}">${esc(d.name)} (${esc(room.name)})</option>`).join("")
+      .map((d) => `<option value="t:${esc(d.id)}">Profil ${esc(d.name)} (${esc(room.name)})</option>`).join("")
       + this._draft.rooms.filter((r) => r.id !== room.id)
         .map((r) => `<option value="r:${esc(r.id)}">${esc(this._dtName(tab))} aus ${esc(r.name)}</option>`).join("");
 
-    return `<div class="editor">
+    return `<section>
+      <h3>Heizplan je Profil</h3>
       <div class="tabs">${tabs}</div>
       <div class="timeline">${segs}${marker}</div>
       <div class="ticks"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>
@@ -308,8 +454,18 @@ class HeatingControlCard extends HTMLElement {
         ${copyOpts ? `<select data-keep data-act="copy" data-room="${esc(room.id)}">
           <option value="">Übernehmen von …</option>${copyOpts}</select>` : ""}
       </div>
-    </div>`;
+    </section>`;
   }
+
+  _renderRoomSettings(room) {
+    const open = !!this._roomSettings[room.id];
+    return `<section>
+      <button class="sect-toggle" data-act="rsettings" data-room="${esc(room.id)}">${open ? "▾" : "▸"} Raum-Einstellungen</button>
+      ${open ? this._renderRoomForm(room) : ""}
+    </section>`;
+  }
+
+  // ---------- Übersicht, unten
 
   _renderWeek() {
     const today = this._data.status.weekday;
@@ -321,7 +477,7 @@ class HeatingControlCard extends HTMLElement {
         <select data-keep data-act="week" data-day="${w}">${opts(this._draft.week[w])}</select>
       </label>`).join("");
     return `<section><h3>Wochenplan</h3><div class="week">${rows}</div>
-      <div class="hint">Standard je Wochentag. Für einzelne Tage oben unter „Heute“ umschalten.</div></section>`;
+      <div class="hint">Standardprofil je Wochentag. Für einzelne Tage oben unter „Profil heute“ umschalten.</div></section>`;
   }
 
   _renderSettings() {
@@ -332,9 +488,8 @@ class HeatingControlCard extends HTMLElement {
       const roomList = d.rooms.map((r) => `
         <div class="srow">
           <span><b>${esc(r.name)}</b><small>${r.climate_entities.length} Thermostat(e)${r.wall_thermostat ? " · Wandthermostat" : ""}${r.temp_sensor ? " · Sensor" : ""}</small></span>
-          <button class="btn small" data-act="redit" data-room="${esc(r.id)}">${this._editRoom === r.id ? "Fertig" : "Bearbeiten"}</button>
-        </div>
-        ${this._editRoom === r.id ? this._renderRoomForm(r) : ""}`).join("");
+          <button class="btn small" data-act="redit" data-room="${esc(r.id)}">Bearbeiten</button>
+        </div>`).join("");
       const dts = d.day_types.map((t, i) => `
         <div class="srow">
           <input type="text" value="${esc(t.name)}" maxlength="40" data-keep data-act="dtname" data-i="${i}">
@@ -349,9 +504,10 @@ class HeatingControlCard extends HTMLElement {
         <h4>Räume</h4>${roomList}
         <div class="srow"><input type="text" placeholder="Neuer Raum, z. B. Wohnzimmer" maxlength="40" data-keep id="newroom">
           <button class="btn small" data-act="radd">Anlegen</button></div>
-        <h4>Tagestypen</h4>${dts}
-        <div class="srow"><input type="text" placeholder="Neuer Tagestyp, z. B. Gäste" maxlength="40" data-keep id="newdt">
+        <h4>Profile</h4>${dts}
+        <div class="srow"><input type="text" placeholder="Neues Profil, z. B. Gäste" maxlength="40" data-keep id="newdt">
           <button class="btn small" data-act="dtadd">Anlegen</button></div>
+        <div class="hint">Ein neues Profil startet in jedem Raum als Kopie des heutigen Heizplans.</div>
         <h4>Feiertage</h4>
         <label class="field"><span>Arbeitstag-Sensor (Integration „Workday“)</span>
           <select data-keep data-act="workday">${holidayOpts}</select></label>
@@ -407,8 +563,6 @@ class HeatingControlCard extends HTMLElement {
     });
   }
 
-  _room(id) { return this._draft.rooms.find((r) => r.id === id); }
-
   _act(e, el) {
     const a = el.dataset.act;
     const room = el.dataset.room ? this._room(el.dataset.room) : null;
@@ -424,20 +578,17 @@ class HeatingControlCard extends HTMLElement {
         d.enabled = el.checked; this._changed(); return;
       case "today":
         this._ws({ type: "heating_control/set_today", day_type: el.dataset.id }); return;
-      case "toggle":
-        this._open[room.id] = !this._open[room.id]; this._render(); return;
+      case "open":
+        this._openRoom(room.id); return;
+      case "back":
+        this._closeRoom(); return;
       case "tab":
         this._tab[room.id] = el.dataset.id; this._render(); return;
-      case "manual": {
-        const s = st.rooms[room.id] || {};
-        const base = s.target ?? s.planned ?? 20;
-        const t = Math.max(MIN_T, Math.min(MAX_T, base + Number(el.dataset.d)));
-        // sofort anzeigen, Server bestätigt per Abo
-        if (s) s.target = t, s.manual = t;
-        this._render();
-        this._ws({ type: "heating_control/set_manual", room_id: room.id, temperature: t }); return;
-      }
+      case "bump":
+        this._bumpManual(room, Number(el.dataset.d)); return;
       case "reset":
+        delete this._pendingManual[room.id];
+        clearTimeout(this._manualTimer[room.id]);
         this._ws({ type: "heating_control/reset_manual", room_id: room.id }); return;
       case "ptemp":
         pts[i].temp = Math.max(MIN_T, Math.min(MAX_T, pts[i].temp + Number(el.dataset.d)));
@@ -475,8 +626,10 @@ class HeatingControlCard extends HTMLElement {
         d.week[el.dataset.day] = el.value; this._changed(); return;
       case "settings":
         this._settingsOpen = !this._settingsOpen; this._render(); return;
+      case "rsettings":
+        this._roomSettings[room.id] = !this._roomSettings[room.id]; this._render(); return;
       case "redit":
-        this._editRoom = this._editRoom === room.id ? null : room.id; this._render(); return;
+        this._openRoom(room.id, true); return;
       case "rname":
         if (el.value.trim()) { room.name = el.value.trim(); this._changed(); } return;
       case "rtrv": {
@@ -496,28 +649,31 @@ class HeatingControlCard extends HTMLElement {
       case "rext":
         room.external_sensor = el.checked; this._changed(); return;
       case "rdel":
-        if (!confirm(`Raum „${room.name}“ mit allen Zeitplänen löschen?`)) return;
-        d.rooms = d.rooms.filter((r) => r !== room); this._editRoom = null; this._changed(); return;
+        if (!confirm(`Raum „${room.name}“ mit allen Heizplänen löschen?`)) return;
+        d.rooms = d.rooms.filter((r) => r !== room);
+        if (this._view === room.id) this._closeRoom();
+        this._changed(); return;
       case "radd": {
         const input = this.shadowRoot.getElementById("newroom");
         const name = input.value.trim();
         if (!name) return;
         const id = slug(name, new Set(d.rooms.map((r) => r.id)));
         d.rooms.push({ id, name, climate_entities: [], temp_sensor: null, wall_thermostat: null, external_sensor: false, schedules: {} });
-        this._editRoom = id; this._open[id] = true;
-        this._changed(); return;
+        this._changed();
+        this._openRoom(id, true); return;
       }
       case "dtname":
         if (el.value.trim()) { d.day_types[i].name = el.value.trim(); this._changed(); } return;
       case "dtdel": {
         const gone = d.day_types[i];
-        if (!confirm(`Tagestyp „${gone.name}“ mit allen zugehörigen Zeitplänen löschen?`)) return;
+        if (!confirm(`Profil „${gone.name}“ mit allen zugehörigen Heizplänen löschen?`)) return;
         d.day_types.splice(i, 1);
         const fallback = d.day_types[0].id;
         for (const w of WEEKDAYS) if (d.week[w] === gone.id) d.week[w] = fallback;
         if (d.holiday_day_type === gone.id) d.holiday_day_type = fallback;
         if (d.override && d.override.day_type === gone.id) d.override = null;
         for (const r of d.rooms) delete r.schedules[gone.id];
+        for (const k of Object.keys(this._tab)) if (this._tab[k] === gone.id) delete this._tab[k];
         this._changed(); return;
       }
       case "dtadd": {
@@ -526,7 +682,7 @@ class HeatingControlCard extends HTMLElement {
         if (!name) return;
         const id = slug(name, new Set(d.day_types.map((t) => t.id)));
         d.day_types.push({ id, name });
-        // Neuer Tagestyp startet als Kopie des heutigen Plans
+        // Neues Profil startet als Kopie des heutigen Plans
         for (const r of d.rooms) r.schedules[id] = clone(r.schedules[st.today] || [{ time: "00:00", temp: 18 }]);
         this._changed(); return;
       }
@@ -547,32 +703,69 @@ ha-card { padding: 12px 16px 16px; }
 .save { font-size: .8em; color: var(--secondary-text-color); }
 .save.ok { color: var(--success-color, #43a047); }
 .save.err { color: var(--error-color, #db4437); }
-section { margin-top: 14px; }
-h3 { margin: 0 0 8px; font-size: .95em; font-weight: 500; color: var(--secondary-text-color); text-transform: uppercase; letter-spacing: .04em; }
+section { margin-top: 16px; }
+h3 { margin: 0 0 8px; font-size: .85em; font-weight: 500; color: var(--secondary-text-color); text-transform: uppercase; letter-spacing: .05em; }
 h4 { margin: 14px 0 6px; font-weight: 500; }
 .msg { padding: 8px 0; color: var(--secondary-text-color); }
 .msg.warn { color: var(--error-color, #db4437); }
-.hint { font-size: .85em; color: var(--secondary-text-color); margin-top: 6px; }
+.hint { font-size: .85em; color: var(--secondary-text-color); margin-top: 6px; line-height: 1.4; }
 a { color: var(--primary-color); }
 button { font: inherit; color: inherit; cursor: pointer; }
-.chips { display:flex; flex-wrap:wrap; gap:6px; }
-.chip, .tab { border: 1px solid var(--divider-color); background: none; border-radius: 18px; padding: 6px 12px; }
-.chip.on, .tab.on { background: var(--primary-color); color: var(--text-primary-color, #fff); border-color: var(--primary-color); }
-.room { border-top: 1px solid var(--divider-color); padding: 6px 0; }
-.room-row { display:flex; align-items:center; gap: 8px; }
-.room-name { flex:1; display:flex; gap:8px; align-items:center; background:none; border:none; text-align:left; padding:6px 0; min-width:0; }
-.room-name small { display:block; color: var(--secondary-text-color); font-size: .8em; }
-.arrow { width: 1em; color: var(--secondary-text-color); }
-.now { display:flex; align-items:center; gap: 10px; }
-.cur { font-size: .9em; color: var(--secondary-text-color); min-width: 3.4em; text-align:right; }
-.setp { display:flex; align-items:center; border:1px solid var(--divider-color); border-radius: 20px; }
-.setp button { background:none; border:none; width: 36px; height: 36px; font-size: 1.2em; }
-.setp span { min-width: 3.4em; text-align:center; font-weight: 500; }
-.setp.manual { border-color: var(--warning-color, #ffa600); }
-.manual-hint { margin: 0 0 4px 1.6em; }
-.editor { padding: 6px 0 4px; }
+.unit { font-size: .45em; font-weight: 400; margin-left: 2px; vertical-align: super; color: var(--secondary-text-color); }
+
+/* Profilwahl */
+.segmented { display:flex; flex-wrap:wrap; gap:6px; }
+.seg-btn { border: 1px solid var(--divider-color); background: none; border-radius: 20px; padding: 8px 16px; font-weight: 500; }
+.seg-btn.on { background: var(--primary-color); color: var(--text-primary-color, #fff); border-color: var(--primary-color); }
+
+/* Raumkacheln */
+.grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+.tile { display:flex; flex-direction:column; gap: 8px; text-align:left; padding: 12px 14px; border-radius: 12px;
+  border: 1px solid var(--divider-color); border-top: 4px solid var(--accent);
+  background: var(--secondary-background-color, rgba(127,127,127,.06)); min-width:0; transition: transform .1s; }
+.tile:hover { transform: translateY(-1px); }
+.tile.dim { opacity: .6; }
+.tile-top { display:flex; align-items:center; gap: 6px; min-width:0; }
+.tile-name { font-weight: 600; flex: 1; overflow:hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile-temps { display:flex; align-items:flex-end; justify-content: space-between; gap: 8px; }
+.ist, .soll { display:flex; flex-direction:column; }
+.ist small, .soll small { font-size: .75em; color: var(--secondary-text-color); }
+.ist .big { font-size: 2em; font-weight: 400; line-height: 1; }
+.ist > div { white-space: nowrap; }
+.soll { align-items:flex-end; }
+.pill { font-weight: 600; padding: 3px 10px; border-radius: 14px; border: 2px solid var(--accent); white-space: nowrap; }
+.soll.manual .pill { border-style: dashed; }
+.tile-sub { font-size: .78em; color: var(--secondary-text-color); }
+.flame { width: 18px; height: 18px; color: #e8590c; flex: none; vertical-align: middle; }
+.warn-dot { width: 18px; height: 18px; border-radius: 50%; background: var(--error-color, #db4437); color:#fff; font-size: .75em; font-weight: 700; display:flex; align-items:center; justify-content:center; }
+
+/* Raumansicht */
+.room-head { display:flex; align-items:center; gap: 6px; }
+.back { background:none; border:none; font-size: 1.8em; line-height: 1; width: 40px; height: 40px; border-radius: 50%; }
+.back:hover { background: var(--secondary-background-color, rgba(127,127,127,.1)); }
+.room-title { font-size: 1.3em; font-weight: 500; }
+.control { display:flex; align-items:center; justify-content: space-around; gap: 16px; flex-wrap: wrap;
+  padding: 16px; border-radius: 14px; border: 1px solid var(--divider-color); border-top: 4px solid var(--accent); }
+.ctl-ist, .ctl-soll { display:flex; flex-direction:column; align-items:center; gap: 6px; }
+.ctl-ist small, .ctl-soll small { color: var(--secondary-text-color); font-size: .8em; text-transform: uppercase; letter-spacing: .05em; }
+.huge { font-size: 3em; line-height: 1; }
+.heating { display:flex; align-items:center; gap: 4px; font-size: .85em; color: #e8590c; }
+.dial { display:flex; align-items:center; gap: 6px; }
+.dial button { width: 52px; height: 52px; border-radius: 50%; border: 1px solid var(--divider-color); background: none; font-size: 1.6em; }
+.dial button:active { background: var(--secondary-background-color, rgba(127,127,127,.15)); }
+.dial-val { font-size: 2.4em; font-weight: 500; min-width: 3.2em; text-align:center; border-bottom: 3px solid var(--accent); }
+.ctl-soll.manual .dial-val { border-bottom-style: dashed; }
+.status { text-align:center; }
+.trvs { margin-top: 10px; display:flex; flex-direction:column; gap: 2px; }
+.trv { display:flex; justify-content: space-between; gap: 8px; font-size: .85em; color: var(--secondary-text-color); padding: 2px 0; }
+.trv.bad { color: var(--error-color, #db4437); }
+.trv-state { display:flex; align-items:center; gap: 4px; white-space: nowrap; }
+.trv .flame { width: 14px; height: 14px; }
+
+/* Heizplan */
 .tabs { display:flex; gap:6px; overflow-x:auto; padding-bottom:6px; }
-.tab { white-space: nowrap; font-size: .85em; padding: 4px 10px; }
+.tab { border: 1px solid var(--divider-color); background: none; border-radius: 18px; white-space: nowrap; font-size: .85em; padding: 5px 12px; }
+.tab.on { background: var(--primary-color); color: var(--text-primary-color, #fff); border-color: var(--primary-color); }
 .timeline { position:relative; display:flex; height: 30px; border-radius: 6px; overflow:hidden; margin-top: 4px; }
 .seg { display:flex; align-items:center; justify-content:center; color:#fff; font-size:.75em; text-shadow: 0 0 2px rgba(0,0,0,.4); overflow:hidden; white-space:nowrap; }
 .marker { position:absolute; top:0; bottom:0; width:2px; background: var(--primary-text-color); }
@@ -580,6 +773,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .pt { display:flex; align-items:center; gap: 10px; padding: 3px 0; }
 .time { width: 7.5em; font: inherit; padding: 6px; border:1px solid var(--divider-color); border-radius: 6px; background: var(--card-background-color); color: var(--primary-text-color); box-sizing: border-box; }
 .time.fixed { border-color: transparent; }
+.setp { display:flex; align-items:center; border:1px solid var(--divider-color); border-radius: 20px; }
+.setp button { background:none; border:none; width: 36px; height: 36px; font-size: 1.2em; }
+.setp span { min-width: 3.4em; text-align:center; font-weight: 500; }
 .tval { border-bottom: 3px solid; }
 .del { background:none; border:none; color: var(--secondary-text-color); width: 36px; height: 36px; }
 .del-ph { width: 36px; }
@@ -588,7 +784,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .btn.small { padding: 4px 10px; font-size: .9em; }
 .btn.danger { border-color: var(--error-color, #db4437); color: var(--error-color, #db4437); margin-top: 8px; }
 select, input[type=text] { font: inherit; padding: 6px; border:1px solid var(--divider-color); border-radius: 6px; background: var(--card-background-color); color: var(--primary-text-color); max-width: 100%; box-sizing: border-box; }
-.week { display:grid; gap: 4px; }
+
+/* Wochenplan und Einstellungen */
+.week { display:grid; gap: 4px; max-width: 440px; }
 .wk { display:flex; align-items:center; justify-content: space-between; gap: 8px; }
 .wk.today span { font-weight: 600; }
 .wk select { min-width: 9em; }
@@ -602,6 +800,12 @@ select, input[type=text] { font: inherit; padding: 6px; border:1px solid var(--d
 .checks { display:flex; flex-direction:column; gap: 2px; }
 .check { display:flex; align-items:center; gap: 6px; font-size: .95em; }
 .switch { display:flex; align-items:center; gap: 4px; font-size: .85em; }
+@media (max-width: 480px) {
+  .grid { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .tile { padding: 10px; }
+  .ist .big { font-size: 1.7em; }
+  .pill { padding: 2px 7px; }
+}
 `;
 
 if (!customElements.get("heating-control-card")) {
@@ -610,7 +814,7 @@ if (!customElements.get("heating-control-card")) {
   window.customCards.push({
     type: "heating-control-card",
     name: "Heating Control",
-    description: "Heizpläne pro Raum mit Tagestypen (Büro, Homeoffice, …)",
+    description: "Heizpläne pro Raum mit Profilen (Büro, Homeoffice, …)",
     preview: false,
   });
 }
