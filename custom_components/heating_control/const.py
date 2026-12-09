@@ -10,6 +10,13 @@ SIGNAL_UPDATED = "heating_control_updated"
 
 CARD_URL = "/heating_control_static/heating-control-card.js"
 
+# Eigene Seite in der Seitenleiste
+PANEL_URL = "/heating_control_static/heating-control-panel.js"
+PANEL_URL_PATH = "heizung"
+PANEL_COMPONENT = "heating-control-panel"
+PANEL_TITLE = "Heizung"
+PANEL_ICON = "mdi:radiator"
+
 # Wie oft ein Sollwert nachgeprüft und notfalls erneut gesendet wird
 VERIFY_DELAY_S = 90
 VERIFY_RETRIES = 3

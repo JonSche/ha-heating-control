@@ -15,6 +15,7 @@ Repo: https://github.com/JonSche/ha-heating-control, Domain `heating_control`, K
 - `websocket.py` – API für die Karte: `heating_control/get|subscribe|save|set_today|set_manual|reset_manual`
 - `select.py` (Tagestyp heute, Wochenplan), `switch.py` (Aktiv), `sensor.py` (Sollwert je Raum)
 - `frontend/heating-control-card.js` – Dashboard-Karte, Vanilla-JS ohne Build, wird per `add_extra_js_url` automatisch geladen
+- `frontend/heating-control-panel.js` – Seitenleisten-Seite `/heizung` (panel_custom), bettet die Karte ein; registriert in `async_setup_entry`, entfernt in `async_remove_entry` (nicht beim Reload)
 
 ## Verhaltensregeln (bewusst so entschieden)
 

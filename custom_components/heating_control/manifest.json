@@ -16,7 +16,8 @@
   "single_config_entry": true,
   "version": "0.1.0",
   "after_dependencies": [
-    "frontend"
+    "frontend",
+    "panel_custom"
   ],
   "issue_tracker": "https://github.com/JonSche/ha-heating-control/issues"
 }
