@@ -9,5 +9,35 @@
     "abort": {
       "single_instance_allowed": "Heating Control is already set up."
     }
+  },
+  "services": {
+    "set_period": {
+      "name": "Set period",
+      "description": "Applies a profile (e.g. Away) to all rooms from a start to an end time, for example for a holiday.",
+      "fields": {
+        "start": {
+          "name": "Start",
+          "description": "When the profile starts to apply."
+        },
+        "end": {
+          "name": "End",
+          "description": "When the profile stops applying. The normal plan resumes afterwards."
+        },
+        "profile": {
+          "name": "Profile",
+          "description": "Name or ID of the profile. Default: Abwesend."
+        }
+      }
+    },
+    "clear_period": {
+      "name": "Clear period",
+      "description": "Removes the running period or, with a start, an upcoming one.",
+      "fields": {
+        "start": {
+          "name": "Start",
+          "description": "Start of the period to remove. Default: the running one."
+        }
+      }
+    }
   }
 }

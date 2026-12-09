@@ -24,6 +24,7 @@ Repo: https://github.com/JonSche/ha-heating-control, Domain `heating_control`, K
 - Andere Zeitplaner (Smart Heating Schedule, Nimbus) dürfen dieselben TRVs nicht steuern, sonst gelten deren Planwechsel als manuelle Drehung
 - Thermostat auf `off` wird nicht angefasst; `auto` wird auf `heat` gestellt
 - Nachsenden nur, wenn der Wert noch auf dem alten Stand steht (manuelle Änderungen am TRV werden nicht überschrieben)
+- Zeiträume (Urlaub, `config["periods"]`, lokale Zeit `JJJJ-MM-TTTHH:MM`, Beginn inklusive, Ende exklusive) überstimmen „Profil heute“ und Feiertag; Rangfolge in `model.resolve_day_type`: Zeitraum › heute › Feiertag › Wochenplan. Beendete Zeiträume räumt der Minuten-Tick weg. Dienste `set_period`/`clear_period`, `binary_sensor.heating_control_urlaub`
 - Feiertag (Workday-Sensor aus) ersetzt den Tagestyp nur Mo–Fr
 - „wie Profil X“: Raum-Feld `same_as` (Profil → Profil), aufgelöst über `model.room_schedule`. Der eigene Plan des Profils bleibt gespeichert; Verweise auf gelöschte Profile fallen still weg, Kreise werden abgelehnt
 - Räume hinzufügen/entfernen oder Tagestypen ändern → Config-Entry wird neu geladen
