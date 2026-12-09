@@ -56,7 +56,7 @@ Falls die Karte nach dem Update nicht erscheint: Browser-Cache leeren bzw. App n
 
 ## Erste Schritte
 
-1. Auf der Seite **Heizung** oben rechts auf den **Stift** tippen (in einer Dashboard-Karte: **Einstellungen** aufklappen) → Raum anlegen → die Heizkörperthermostate ankreuzen
+1. Auf der Seite **Heizung** oben rechts auf den **Stift** tippen (in einer Dashboard-Karte: Stift in der Kopfzeile der Karte) → Raum anlegen → die Heizkörperthermostate ankreuzen
 2. Optional Wandthermostat und Raumtemperatur-Sensor wählen
 3. Raum-Kachel antippen → unter „Heizplan je Profil“ für jedes Profil den Zeitplan anpassen (Änderungen werden automatisch gespeichert)
 4. Wochenplan festlegen, optional Workday-Sensor für Feiertage wählen
@@ -84,7 +84,7 @@ Falls die Karte nach dem Update nicht erscheint: Browser-Cache leeren bzw. App n
 
 ## Fenster offen
 
-- **Mit Fensterkontakten:** In der Raumansicht unter „Raum-Einstellungen“ die Kontakte (Geräteklasse Fenster, Tür oder Öffnung) ankreuzen. Temperatur und Verzögerung stehen unter „Einstellungen → Fenster“.
+- **Mit Fensterkontakten:** In der Raumansicht über den Stift die Kontakte (Geräteklasse Fenster, Tür oder Öffnung) ankreuzen. Temperatur und Verzögerung stehen unter „Einstellungen → Fenster“.
 - **Ohne Kontakte:** „Eigene Fenstererkennung der Thermostate einschalten“ stellt bei SONOFF TRVZB den Schalter „Geöffnetes Fenster“ in ZHA ein. Die Erkennung läuft im Thermostat (Temperatursturz), Heating Control sieht sie nicht und greift nicht ein.
 
 ## Aktionen für Automationen

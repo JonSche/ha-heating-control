@@ -16,6 +16,8 @@ CARD_URL = "/heating_control_static/heating-control-card.js"
 # Eigene Seite in der Seitenleiste
 PANEL_URL = "/heating_control_static/heating-control-panel.js"
 PANEL_URL_PATH = "heizung"
+# Lit und Icons, von Karte und Seite gemeinsam genutzt
+VENDOR_URL = "/heating_control_static/heating-control-vendor.js"
 PANEL_COMPONENT = "heating-control-panel"
 PANEL_TITLE = "Heizung"
 PANEL_ICON = "mdi:radiator"

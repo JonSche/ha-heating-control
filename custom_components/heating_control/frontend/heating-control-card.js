@@ -1,5 +1,20 @@
 /* Heating Control-Karte – Raumübersicht, Raumansicht und Heizpläne pro Profil.
-   Keine externen Abhängigkeiten. Im Code heißen Profile weiterhin „day_types“. */
+   Aufgebaut wie die Standard-Oberfläche von Home Assistant: ha-card, ha-selector, ha-switch,
+   ha-button, ha-alert, ha-control-circular-slider, Theme-Variablen. Im Code heißen Profile
+   weiterhin „day_types“.
+
+   Lit und die Icons kommen aus heating-control-vendor.js (kein Build-Schritt nötig). Neu erzeugen:
+     npm i lit@3 @mdi/js esbuild
+     esbuild entry.js --bundle --minify --format=esm --legal-comments=inline
+   mit entry.js = die Exporte, die unten importiert werden. */
+
+const VERSION_QUERY = new URL(import.meta.url).search;
+const {
+  LitElement, html, css, nothing, repeat,
+  mdiRadiator, mdiRadiatorOff, mdiMinus, mdiPlus, mdiDeleteOutline, mdiPencil, mdiClose,
+  mdiHandBackRight, mdiAlertCircle, mdiWindowOpenVariant, mdiAirplane, mdiContentCopy,
+  mdiCalendarRange, mdiArrowLeft, mdiHomePlus, mdiPlaylistPlus,
+} = await import(new URL(`./heating-control-vendor.js${VERSION_QUERY}`, import.meta.url).href);
 
 const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const WEEKDAY_LABELS = {
@@ -7,69 +22,64 @@ const WEEKDAY_LABELS = {
   fri: "Freitag", sat: "Samstag", sun: "Sonntag",
 };
 const ALL_SECTIONS = ["today", "rooms", "week", "settings"];
-const MIN_T = 4, MAX_T = 35;
+const MIN_T = 4, MAX_T = 35, STEP = 0.5;
 // So lange nach dem letzten Tipp auf −/+ warten, bevor der Sollwert gesendet wird
 const MANUAL_DEBOUNCE_MS = 800;
+// Automatisches Speichern nach Änderungen an Plänen und Einstellungen
+const SAVE_DELAY_MS = 900;
 
-const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({
-  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-}[c]));
 const toMin = (t) => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
-const num = (v) => (v == null || Number.isNaN(Number(v)) ? null : Number(v));
-const fmtN = (v) => (num(v) == null ? "–" : Number(v).toFixed(1).replace(".", ","));
-const fmtT = (v) => (num(v) == null ? "–" : `${fmtN(v)} °`);
+const num = (v) => (v == null || v === "" || Number.isNaN(Number(v)) ? null : Number(v));
 const pad2 = (n) => String(n).padStart(2, "0");
-// Zeitpunkt als „JJJJ-MM-TTTHH:MM“ (lokal), das Format von <input type="datetime-local"> und des Servers
+// Zeitpunkt als „JJJJ-MM-TTTHH:MM“ (lokal), das Format des Servers
 const localKey = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-const fmtWhen = (key) => {
-  const d = new Date(key);
-  if (Number.isNaN(d.getTime())) return key;
-  return `${["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"][d.getDay()]} ${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}., ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-};
 const clone = (o) => JSON.parse(JSON.stringify(o));
+// Wert für „nichts gewählt“ in Auswahllisten (ein leerer Wert gilt bei HA als „nicht ausgefüllt“)
+const NONE = "__none__";
+const clamp = (t) => Math.max(MIN_T, Math.min(MAX_T, t));
 const slug = (name, taken) => {
-  let base = name.toLowerCase()
+  const base = name.toLowerCase()
     .replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss")
     .replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 24) || "eintrag";
   let id = base, i = 2;
   while (taken.has(id)) id = `${base}_${i++}`;
   return id;
 };
-// Farbe von kühl (blau) über neutral nach warm (orange/rot)
-const STOPS = [[16, [61, 127, 214]], [18.5, [138, 160, 190]], [20.5, [240, 160, 48]], [23, [226, 84, 42]]];
+// Farbe eines Sollwerts für die Zeitleiste: zwischen HA-Kühlfarbe (16 °C) und HA-Heizfarbe (23 °C)
 const tempColor = (t) => {
-  if (num(t) == null) return "var(--divider-color)";
-  if (t <= STOPS[0][0]) return `rgb(${STOPS[0][1]})`;
-  for (let i = 1; i < STOPS.length; i++) {
-    const [t1, c1] = STOPS[i], [t0, c0] = STOPS[i - 1];
-    if (t <= t1) {
-      const x = (t - t0) / (t1 - t0);
-      return `rgb(${c0.map((v, k) => Math.round(v + (c1[k] - v) * x))})`;
-    }
-  }
-  return `rgb(${STOPS[STOPS.length - 1][1]})`;
+  if (num(t) == null) return "var(--disabled-color)";
+  const pct = Math.round(Math.max(0, Math.min(1, (t - 16) / 7)) * 100);
+  return `color-mix(in srgb, var(--state-climate-heat-color, #ff8100) ${pct}%, var(--state-climate-cool-color, #2b9af9))`;
 };
-const FLAME = `<svg viewBox="0 0 24 24" class="flame" aria-label="heizt"><path fill="currentColor" d="M17.66 11.2c-.23-.3-.51-.56-.77-.82-.67-.6-1.43-1.03-2.07-1.66C13.33 7.26 13 4.85 13.95 3c-.95.23-1.78.75-2.49 1.32-2.59 2.08-3.61 5.75-2.39 8.9.04.1.08.2.08.33 0 .22-.15.42-.35.5-.23.1-.47.04-.66-.12a.58.58 0 0 1-.14-.17c-1.13-1.43-1.31-3.48-.55-5.12C5.78 10 4.87 12.3 5 14.47c.06.5.12 1 .29 1.5.14.6.41 1.2.71 1.73 1.08 1.73 2.95 2.97 4.96 3.22 2.14.27 4.43-.12 6.07-1.6 1.83-1.66 2.47-4.32 1.53-6.6l-.13-.26c-.21-.46-.77-1.26-.77-1.26z"/></svg>`;
 
-class HeatingControlCard extends HTMLElement {
+class HeatingControlCard extends LitElement {
+  static properties = {
+    hass: { attribute: false },
+    _config: { state: true },
+    _data: { state: true },
+    _draft: { state: true },
+    _view: { state: true },
+    _editing: { state: true },
+    _tab: { state: true },
+    _pendingManual: { state: true },
+    _dialog: { state: true },
+    _error: { state: true },
+  };
+
   constructor() {
     super();
-    this.attachShadow({ mode: "open" });
-    this._config = {};
+    this._config = { title: "Heizung", sections: ALL_SECTIONS, history: false, header_settings: false };
     this._data = null;        // {config, status} vom Server
     this._draft = null;       // lokal bearbeitete Konfiguration
     this._dirty = false;
     this._saveTimer = null;
-    this._saveState = "";     // "", "saving", "saved", "error:<text>"
     this._view = null;        // null = Übersicht, sonst Raum-ID
+    this._editing = false;    // Bearbeiten-Modus (Stift)
     this._tab = {};           // gewähltes Profil pro Raum (Heizplan)
-    this._roomSettings = {};  // Raum-Einstellungen aufgeklappt
-    this._settingsOpen = false;
-    this._periodForm = null;  // Formular „Zeitraum planen“ (null = zu)
     this._pendingManual = {}; // Raum-ID -> Sollwert, der gleich gesendet wird
     this._manualTimer = {};
+    this._dialog = null;      // offener Dialog {kind, …}
     this._sig = "";
-    this._pendingRender = false;
     this._onPop = () => this._syncFromLocation();
   }
 
@@ -77,53 +87,90 @@ class HeatingControlCard extends HTMLElement {
 
   setConfig(config) {
     // history: true → Raumansicht über die Adresse (#raum), Zurück-Taste funktioniert
-    this._config = { title: "Heizung", sections: ALL_SECTIONS, history: false, ...config };
-    this._render();
+    // header_settings: true → keine eigene Kopfzeile, die Seite „Heizung“ hat Zurück-Pfeil und Stift
+    this._config = { title: "Heizung", sections: ALL_SECTIONS, history: false, header_settings: false, ...config };
   }
 
   getCardSize() { return 8; }
   getGridOptions() { return { columns: 12, min_columns: 6 }; }
 
-  set hass(hass) {
-    const first = !this._hass;
-    this._hass = hass;
-    if (first) this._subscribe();
-    const sig = this._stateSignature();
-    if (sig !== this._sig) {
-      this._sig = sig;
-      this._render();
-    }
+  // ------------------------------------------------------------ Schnittstelle für die Seite
+
+  get editing() { return this._editing; }
+  set editing(v) {
+    v = !!v;
+    if (v === this._editing) return;
+    this._editing = v;
+    this._dialog = null;
+    window.scrollTo({ top: 0 });
   }
 
+  // Welcher Raum gerade offen ist (oder null)
+  get currentRoom() {
+    const r = this._view && this._draft ? this._room(this._view) : null;
+    return r ? { id: r.id, name: r.name } : null;
+  }
+
+  closeRoom() { this._closeRoom(); }
+
+  // ------------------------------------------------------------ Lebenszyklus
+
   connectedCallback() {
-    if (this._hass && !this._unsub) this._subscribe();
-    if (this._config.history) window.addEventListener("popstate", this._onPop);
+    super.connectedCallback();
+    if (this.hass && !this._unsub) this._subscribe();
+    // Immer horchen: die Seite setzt history erst nach dem Einhängen; _syncFromLocation prüft es
+    window.addEventListener("popstate", this._onPop);
   }
 
   disconnectedCallback() {
+    super.disconnectedCallback();
     if (this._unsub) { this._unsub.then((u) => u && u()).catch(() => {}); this._unsub = null; }
     window.removeEventListener("popstate", this._onPop);
   }
 
-  async _subscribe() {
-    if (!this._hass || this._unsub) return;
-    this._unsub = this._hass.connection.subscribeMessage((msg) => {
+  willUpdate(changed) {
+    if (changed.has("hass") && this.hass && !this._unsub) this._subscribe();
+  }
+
+  // Nur neu zeichnen, wenn sich für die Karte relevante Zustände geändert haben
+  shouldUpdate(changed) {
+    if (changed.size === 1 && changed.has("hass") && changed.get("hass")) {
+      const sig = this._stateSignature();
+      if (sig === this._sig) return false;
+      this._sig = sig;
+    }
+    return true;
+  }
+
+  updated() {
+    const sig = `${this._view || ""}|${this.currentRoom?.name || ""}|${this._editing}`;
+    if (sig !== this._viewSig) {
+      this._viewSig = sig;
+      this.dispatchEvent(new CustomEvent("heating-control-view", {
+        detail: { room: this.currentRoom, editing: this._editing }, bubbles: true, composed: true,
+      }));
+    }
+    // Bewusst nicht showModal(): sonst lägen HA-eigene Fenster wie die Datumsauswahl dahinter
+    const dlg = this.renderRoot.querySelector("dialog");
+    if (dlg && !dlg.open) dlg.show();
+  }
+
+  _subscribe() {
+    if (!this.hass || this._unsub) return;
+    this._unsub = this.hass.connection.subscribeMessage((msg) => {
       const first = !this._data;
       this._data = msg;
       if (!this._dirty) this._draft = clone(msg.config);
-      if (first) this._syncFromLocation(false);
+      if (first) this._syncFromLocation();
       if (this._view && !this._room(this._view)) this._view = null;
-      this._render();
     }, { type: "heating_control/subscribe" }).catch((err) => {
       this._error = err && err.message ? err.message : "Heating Control ist nicht eingerichtet";
       this._unsub = null;
-      this._render();
     });
   }
 
-  // Nur neu zeichnen, wenn sich relevante Zustände geändert haben
   _stateSignature() {
-    if (!this._hass || !this._draft) return "";
+    if (!this.hass || !this._draft) return "";
     const ids = [];
     for (const r of this._draft.rooms) {
       ids.push(...r.climate_entities);
@@ -131,33 +178,27 @@ class HeatingControlCard extends HTMLElement {
       if (r.wall_thermostat) ids.push(r.wall_thermostat);
     }
     return ids.map((id) => {
-      const s = this._hass.states[id];
+      const s = this.hass.states[id];
       if (!s) return "x";
       const a = s.attributes;
-      return `${s.state}|${a.current_temperature}|${a.temperature}|${a.hvac_action}`;
-    }).join(";");
+      return `${s.state}|${a.current_temperature}|${a.temperature}|${a.hvac_action}|${a.friendly_name}`;
+    }).join(";") + `|${this.hass.themes?.darkMode}`;
   }
 
   // ------------------------------------------------------------ Navigation
 
-  _syncFromLocation(render = true) {
+  _syncFromLocation() {
     if (!this._config.history) return;
     const id = decodeURIComponent((location.hash || "").slice(1));
     const next = id && this._draft && this._room(id) ? id : null;
-    if (next !== this._view) {
-      this._view = next;
-      if (render) this._render();
-    }
+    if (next !== this._view) this._view = next;
   }
 
-  _openRoom(id, settings = false) {
+  _openRoom(id) {
     this._view = id;
-    if (settings) this._roomSettings[id] = true;
     if (this._config.history) {
       history.pushState(history.state, "", `${location.pathname}${location.search}#${encodeURIComponent(id)}`);
     }
-    this._render();
-    this.scrollIntoView({ block: "start" });
     window.scrollTo({ top: 0 });
   }
 
@@ -167,51 +208,58 @@ class HeatingControlCard extends HTMLElement {
       return;
     }
     this._view = null;
-    this._render();
   }
 
   // ------------------------------------------------------------ Server
 
   _changed() {
     this._dirty = true;
-    this._saveState = "";
+    this._draft = { ...this._draft };   // neu zeichnen
     clearTimeout(this._saveTimer);
-    this._saveTimer = setTimeout(() => this._save(), 900);
-    this._render();
+    this._saveTimer = setTimeout(() => this._save(), SAVE_DELAY_MS);
   }
 
   async _save() {
-    this._saveState = "saving";
-    this._render();
     try {
-      const res = await this._hass.callWS({ type: "heating_control/save", config: this._draft });
+      const res = await this.hass.callWS({ type: "heating_control/save", config: this._draft });
       this._dirty = false;
       this._draft = clone(res.config);
-      this._saveState = "saved";
-      setTimeout(() => { if (this._saveState === "saved") { this._saveState = ""; this._render(); } }, 2000);
     } catch (err) {
-      this._saveState = `error:${err.message || err}`;
+      this._toast(`Speichern fehlgeschlagen: ${err.message || err}`);
     }
-    this._render();
   }
 
   async _ws(msg) {
-    try { await this._hass.callWS(msg); return true; }
-    catch (err) { this._saveState = `error:${err.message || err}`; this._render(); return false; }
+    try { await this.hass.callWS(msg); return true; }
+    catch (err) { this._toast(err.message || String(err)); return false; }
   }
 
-  _bumpManual(room, delta) {
-    const t0 = this._target(room);
-    const t = Math.max(MIN_T, Math.min(MAX_T, (t0 ?? 20) + delta));
-    this._pendingManual[room.id] = t;
-    this._render();
+  // Meldung unten im Bild wie bei HA
+  _toast(message) {
+    this.dispatchEvent(new CustomEvent("hass-notification", { detail: { message }, bubbles: true, composed: true }));
+  }
+
+  _setManual(room, t) {
+    t = clamp(Math.round(t / STEP) * STEP);
+    this._pendingManual = { ...this._pendingManual, [room.id]: t };
     clearTimeout(this._manualTimer[room.id]);
     this._manualTimer[room.id] = setTimeout(async () => {
       await this._ws({ type: "heating_control/set_manual", room_id: room.id, temperature: t });
       // Anzeige erst freigeben, wenn kein neuerer Tipp dazwischenkam
-      if (this._pendingManual[room.id] === t) delete this._pendingManual[room.id];
-      this._render();
+      if (this._pendingManual[room.id] === t) {
+        const p = { ...this._pendingManual };
+        delete p[room.id];
+        this._pendingManual = p;
+      }
     }, MANUAL_DEBOUNCE_MS);
+  }
+
+  _resetManual(room) {
+    clearTimeout(this._manualTimer[room.id]);
+    const p = { ...this._pendingManual };
+    delete p[room.id];
+    this._pendingManual = p;
+    this._ws({ type: "heating_control/reset_manual", room_id: room.id });
   }
 
   // ------------------------------------------------------------ Hilfen
@@ -224,10 +272,25 @@ class HeatingControlCard extends HTMLElement {
     while (map[id] && !seen.has(map[id])) { id = map[id]; seen.add(id); }
     return id;
   }
-  _state(id) { return id && this._hass ? this._hass.states[id] : undefined; }
+  _state(id) { return id && this.hass ? this.hass.states[id] : undefined; }
   _friendly(id) { const s = this._state(id); return (s && s.attributes.friendly_name) || id; }
   _room(id) { return this._draft && this._draft.rooms.find((r) => r.id === id); }
   _rs(room) { return (this._data && this._data.status.rooms || {})[room.id] || {}; }
+
+  get _unit() { return this.hass?.config?.unit_system?.temperature || "°C"; }
+
+  _fmtN(v) {
+    if (num(v) == null) return "–";
+    const lang = this.hass?.locale?.language || this.hass?.language || "de";
+    return new Intl.NumberFormat(lang, { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(Number(v));
+  }
+  _fmtT(v) { return num(v) == null ? "–" : `${this._fmtN(v)} ${this._unit}`; }
+  _fmtWhen(key) {
+    const d = new Date(key);
+    if (Number.isNaN(d.getTime())) return key;
+    const lang = this.hass?.locale?.language || "de";
+    return new Intl.DateTimeFormat(lang, { weekday: "short", day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" }).format(d);
+  }
 
   _target(room) {
     if (this._pendingManual[room.id] != null) return this._pendingManual[room.id];
@@ -261,156 +324,182 @@ class HeatingControlCard extends HTMLElement {
   _roomSub(room) {
     const st = this._rs(room);
     const hw = this._roomHw(room);
-    if (hw.none) return "kein Thermostat zugeordnet";
+    if (hw.none) return "Kein Thermostat zugeordnet";
     if (hw.off) return "Thermostat aus";
-    if (!this._draft.enabled) return "pausiert";
+    if (!this._draft.enabled) return "Pausiert";
     if (st.window_open) return "Fenster offen";
-    if (this._isManual(room)) return st.next_change ? `manuell bis ${st.next_change}` : "manuell bis Mitternacht";
-    return st.next_change ? `ab ${st.next_change}: ${fmtT(st.next_temp)}` : "bis Mitternacht";
+    if (this._isManual(room)) return st.next_change ? `Manuell bis ${st.next_change}` : "Manuell bis Mitternacht";
+    return st.next_change ? `Ab ${st.next_change}: ${this._fmtT(st.next_temp)}` : "Bis Mitternacht";
   }
 
   _entities(domain, filter) {
-    if (!this._hass) return [];
-    return Object.keys(this._hass.states).filter((id) => id.startsWith(`${domain}.`))
-      .filter((id) => !filter || filter(this._hass.states[id]))
-      .filter((id) => !id.startsWith("select.heating_control") && !id.startsWith("sensor.heating_control"))
+    if (!this.hass) return [];
+    return Object.keys(this.hass.states).filter((id) => id.startsWith(`${domain}.`))
+      .filter((id) => !filter || filter(this.hass.states[id]))
+      .filter((id) => !id.startsWith(`${domain}.heating_control`))
       .sort((a, b) => this._friendly(a).localeCompare(this._friendly(b)));
+  }
+
+  // ------------------------------------------------------------ Bausteine
+
+  // Auswahlliste im HA-Stil (ha-selector, Typ „select“)
+  _select(label, value, options, onChange, extra = {}) {
+    return html`<ha-selector
+      .hass=${this.hass}
+      .label=${label}
+      .value=${value === "" || value == null ? NONE : value}
+      .selector=${{ select: { mode: "dropdown", options, ...extra } }}
+      .required=${true}
+      @value-changed=${(e) => onChange(e.detail.value === NONE ? "" : e.detail.value)}
+    ></ha-selector>`;
+  }
+
+  _switchRow(heading, description, checked, onChange) {
+    return html`<ha-settings-row>
+      <span slot="heading">${heading}</span>
+      ${description ? html`<span slot="description">${description}</span>` : nothing}
+      <ha-switch .checked=${!!checked} @change=${(e) => onChange(e.target.checked)}></ha-switch>
+    </ha-settings-row>`;
+  }
+
+  _icon(path) { return html`<ha-svg-icon .path=${path}></ha-svg-icon>`; }
+
+  _spinner() {
+    return customElements.get("ha-spinner")
+      ? html`<ha-spinner size="medium"></ha-spinner>`
+      : html`<ha-circular-progress indeterminate></ha-circular-progress>`;
   }
 
   // ------------------------------------------------------------ Rendern
 
-  _render() {
-    if (!this.shadowRoot) return;
-    const active = this.shadowRoot.activeElement;
-    if (active && ["INPUT", "SELECT"].includes(active.tagName) && active.dataset.keep !== undefined) {
-      // Während einer Eingabe nicht dazwischenfunken
-      if (!this._pendingRender) {
-        this._pendingRender = true;
-        // kurz warten, damit ein Tipp auf einen Knopf noch ankommt
-        active.addEventListener("blur", () => setTimeout(() => { this._pendingRender = false; this._render(); }, 250), { once: true });
-      }
-      return;
-    }
+  render() {
+    if (this._error) return html`<ha-alert alert-type="error">${this._error}</ha-alert>`;
+    if (!this._draft || !this._data || !this.hass) return html`<div class="loading">${this._spinner()}</div>`;
+    const hs = this._config.header_settings;
+    const room = this._view ? this._room(this._view) : null;
     let body;
-    if (this._error) body = `<div class="msg warn">${esc(this._error)}</div>`;
-    else if (!this._draft || !this._data) body = `<div class="msg">Lade …</div>`;
-    else if (this._view && this._room(this._view)) body = this._renderRoomView(this._room(this._view));
+    if (room) body = this._editing ? this._renderRoomEdit(room) : this._renderRoomView(room);
+    else if (this._editing) body = this._renderSettings();
     else {
       const s = this._config.sections || ALL_SECTIONS;
-      body = [
-        s.includes("today") ? this._renderProfile() : "",
-        s.includes("rooms") ? this._renderRooms() : "",
-        s.includes("week") ? this._renderWeek() : "",
-        s.includes("settings") ? this._renderSettings() : "",
-      ].join("");
+      body = html`
+        ${this._renderAlerts()}
+        ${s.includes("today") ? this._renderProfile() : nothing}
+        ${s.includes("rooms") ? this._renderRooms() : nothing}
+        ${s.includes("week") ? this._renderWeek() : nothing}`;
     }
-    const title = this._config.title;
-    this.shadowRoot.innerHTML = `<style>${STYLE}</style>
-      <ha-card>
-        ${title || this._draft ? `<div class="head">
-          <div class="title">${esc(title)}</div>
-          ${this._renderSaveState()}
-          ${this._draft ? `<label class="switch" title="Heating Control aktiv">
-            <input type="checkbox" data-act="enabled" ${this._draft.enabled ? "checked" : ""}>
-            <span>${this._draft.enabled ? "Aktiv" : "Pausiert"}</span></label>` : ""}
-        </div>` : ""}
-        ${body}
-      </ha-card>`;
-    this._bind();
+    return html`
+      ${hs ? nothing : this._renderOwnHeader(room)}
+      <div class="stack">${body}</div>
+      ${this._renderDialog()}`;
   }
 
-  _renderSaveState() {
-    const s = this._saveState;
-    if (!s && this._dirty) return `<span class="save">ungespeichert</span>`;
-    if (s === "saving") return `<span class="save">speichere …</span>`;
-    if (s === "saved") return `<span class="save ok">gespeichert ✓</span>`;
-    if (s.startsWith("error:")) return `<span class="save err">${esc(s.slice(6))}</span>`;
-    return `<span class="save"></span>`;
+  // Kopfzeile, wenn die Karte auf einem Dashboard liegt (auf der Seite „Heizung“ übernimmt das die Leiste)
+  _renderOwnHeader(room) {
+    const title = this._editing ? (room ? `${room.name} bearbeiten` : "Einstellungen") : (room ? room.name : this._config.title);
+    return html`<div class="own-header ${this._editing ? "edit" : ""}">
+      ${room && !this._editing ? html`<ha-icon-button .path=${mdiArrowLeft} label="Zurück" @click=${() => this._closeRoom()}></ha-icon-button>` : nothing}
+      <div class="own-title">${title}</div>
+      ${this._editing
+        ? html`<ha-button appearance="filled" @click=${() => { this.editing = false; }}>Fertig</ha-button>`
+        : html`<ha-icon-button .path=${mdiPencil} label="Bearbeiten" @click=${() => { this.editing = true; }}></ha-icon-button>`}
+    </div>`;
   }
 
   // ---------- Übersicht
+
+  _renderAlerts() {
+    const st = this._data.status;
+    return html`
+      ${this._draft.enabled ? nothing : html`<ha-alert alert-type="warning" title="Heizungssteuerung pausiert">
+        Die Thermostate werden nicht nach Plan gestellt.
+        <ha-button slot="action" appearance="plain" @click=${() => { this._draft.enabled = true; this._changed(); }}>Fortsetzen</ha-button>
+      </ha-alert>`}
+      ${st.period ? html`<ha-alert alert-type="info" title="${this._dtName(st.period.day_type)} bis ${this._fmtWhen(st.period.end)}">
+        Der Zeitraum überstimmt „Profil heute“ und den Wochenplan.
+        <ha-button slot="action" appearance="plain" @click=${() => this._ws({ type: "heating_control/clear_period" })}>Beenden</ha-button>
+      </ha-alert>` : nothing}`;
+  }
 
   _renderProfile() {
     const st = this._data.status;
     const period = st.period;
     const upcoming = (st.periods || []).filter((p) => !period || p.start !== period.start);
-    let main;
-    if (period) {
-      // Ein laufender Zeitraum überstimmt „Profil heute“, daher keine Profilwahl
-      main = `<div class="banner">
-        <div><strong>${esc(this._dtName(period.day_type))}</strong> bis ${esc(fmtWhen(period.end))}</div>
-        <button class="btn small" data-act="perclear">Zeitraum beenden</button></div>`;
-    } else {
-      const chips = this._draft.day_types.map((d) => `
-        <button class="seg-btn ${d.id === st.today ? "on" : ""}" data-act="today" data-id="${esc(d.id)}">${esc(d.name)}</button>`).join("");
-      let hint = `${WEEKDAY_LABELS[st.weekday]} · laut Wochenplan: ${esc(this._dtName(st.planned))}`;
-      if (st.holiday) hint += " (Feiertag)";
-      if (st.override_active) hint += ` · gilt bis Mitternacht · <a href="#" data-act="today" data-id="${esc(st.planned)}">zurück zum Wochenplan</a>`;
-      main = `<div class="segmented">${chips}</div><div class="hint">${hint}</div>`;
-    }
-    const list = upcoming.length ? `<ul class="periods">${upcoming.map((p) => `
-      <li><span>${esc(this._dtName(p.day_type))}: ${esc(fmtWhen(p.start))} bis ${esc(fmtWhen(p.end))}</span>
-        <button class="btn small" data-act="perclear" data-start="${esc(p.start)}" aria-label="Zeitraum löschen">Löschen</button></li>`).join("")}</ul>` : "";
-    return `<section>
-      <h3>Profil heute</h3>
-      ${main}
-      ${list}
-      ${this._renderPeriodForm()}
-    </section>`;
-  }
-
-  _periodDefaults() {
-    const start = new Date();
-    start.setSeconds(0, 0);
-    const end = new Date(start.getTime() + 7 * 864e5);
-    const away = this._draft.day_types.find((d) => d.id === "abwesend") || this._draft.day_types[0];
-    return { start: localKey(start), end: localKey(end), day_type: away.id };
-  }
-
-  _renderPeriodForm() {
-    const f = this._periodForm;
-    if (!f) return `<div class="actions"><button class="btn small" data-act="peropen">Zeitraum planen (Urlaub)</button></div>`;
-    const opts = this._draft.day_types.map((d) =>
-      `<option value="${esc(d.id)}" ${d.id === f.day_type ? "selected" : ""}>${esc(d.name)}</option>`).join("");
-    return `<div class="rform">
-      <label class="field"><span>Von</span>
-        <input type="datetime-local" value="${esc(f.start)}" data-keep data-act="perstart"></label>
-      <label class="field"><span>Bis (ab dann gilt wieder der normale Plan)</span>
-        <input type="datetime-local" value="${esc(f.end)}" data-keep data-act="perend"></label>
-      <label class="field"><span>Profil</span>
-        <select data-keep data-act="pertype">${opts}</select></label>
-      <div class="actions">
-        <button class="btn small" data-act="persave">Speichern</button>
-        <button class="btn small" data-act="percancel">Abbrechen</button>
+    let hint = `${WEEKDAY_LABELS[st.weekday]} · laut Wochenplan ${this._dtName(st.planned)}`;
+    if (st.holiday) hint += " (Feiertag)";
+    if (st.override_active) hint += " · gilt bis Mitternacht";
+    const options = this._draft.day_types.map((d) => ({ value: d.id, label: d.name }));
+    return html`<ha-card header="Profil heute">
+      <div class="card-content">
+        ${period ? nothing : html`
+          ${options.length <= 4 && customElements.get("ha-control-select")
+            ? html`<ha-control-select class="profiles" .options=${options} .value=${st.today}
+                @value-changed=${(e) => e.detail.value && e.detail.value !== st.today && this._ws({ type: "heating_control/set_today", day_type: e.detail.value })}></ha-control-select>`
+            : this._select("Profil heute", st.today, options, (v) => v && this._ws({ type: "heating_control/set_today", day_type: v }))}
+          <div class="secondary">${hint}</div>`}
+        ${upcoming.length ? html`<div class="list-title">Geplante Zeiträume</div>
+          <ha-md-list>${upcoming.map((p) => html`<ha-md-list-item>
+            <ha-svg-icon slot="start" .path=${mdiAirplane}></ha-svg-icon>
+            <span slot="headline">${this._dtName(p.day_type)}</span>
+            <span slot="supporting-text">${this._fmtWhen(p.start)} bis ${this._fmtWhen(p.end)}</span>
+            <ha-icon-button slot="end" .path=${mdiDeleteOutline} label="Zeitraum löschen"
+              @click=${() => this._confirm("Zeitraum löschen?", `${this._dtName(p.day_type)} von ${this._fmtWhen(p.start)} bis ${this._fmtWhen(p.end)} wird entfernt.`, "Löschen",
+                () => this._ws({ type: "heating_control/clear_period", start: p.start }))}></ha-icon-button>
+          </ha-md-list-item>`)}</ha-md-list>` : nothing}
       </div>
-    </div>`;
+      <div class="card-actions">
+        ${st.override_active && !period ? html`<ha-button appearance="plain" @click=${() => this._ws({ type: "heating_control/set_today", day_type: st.planned })}>Zurück zum Wochenplan</ha-button>` : nothing}
+        <ha-button appearance="plain" @click=${() => this._openPeriodDialog()}>
+          <ha-svg-icon slot="start" .path=${mdiCalendarRange}></ha-svg-icon>Zeitraum planen</ha-button>
+      </div>
+    </ha-card>`;
   }
 
   _renderRooms() {
     if (!this._draft.rooms.length) {
-      return `<section><h3>Räume</h3><div class="msg">Noch keine Räume. Lege unten unter „Einstellungen“ deinen ersten Raum an.</div></section>`;
+      return html`<ha-card header="Räume"><div class="card-content secondary">
+        Noch keine Räume. Über den Stift ${this._config.header_settings ? "oben rechts" : ""} den ersten Raum anlegen.</div></ha-card>`;
     }
-    const tiles = this._draft.rooms.map((room) => this._renderTile(room)).join("");
-    return `<section><h3>Räume</h3><div class="grid">${tiles}</div></section>`;
+    return html`<div class="section-title">Räume</div>
+      <div class="grid">${repeat(this._draft.rooms, (r) => r.id, (r) => this._renderTile(r))}</div>`;
   }
 
   _renderTile(room) {
     const target = this._target(room);
     const hw = this._roomHw(room);
+    const st = this._rs(room);
     const manual = this._isManual(room);
-    const dim = hw.off || hw.none || !this._draft.enabled;
-    return `<button class="tile ${dim ? "dim" : ""}" data-act="open" data-room="${esc(room.id)}" style="--accent:${tempColor(target)}">
-      <div class="tile-top">
-        <span class="tile-name">${esc(room.name)}</span>
-        ${hw.heating ? FLAME : ""}
-        ${hw.unavailable ? `<span class="warn-dot" title="${hw.unavailable} Thermostat(e) nicht erreichbar">!</span>` : ""}
+    const inactive = hw.off || hw.none || !this._draft.enabled;
+    const color = hw.unavailable ? "var(--error-color)" : inactive ? "var(--state-inactive-color, var(--disabled-color))"
+      : hw.heating ? "var(--state-climate-heat-color, #ff8100)" : "var(--state-climate-idle-color, var(--secondary-text-color))";
+    let badge = nothing;
+    if (hw.unavailable) badge = html`<span class="badge" style="--badge-color:var(--error-color)">${this._icon(mdiAlertCircle)}</span>`;
+    else if (st.window_open) badge = html`<span class="badge" style="--badge-color:var(--state-climate-cool-color, #2b9af9)">${this._icon(mdiWindowOpenVariant)}</span>`;
+    else if (manual) badge = html`<span class="badge" style="--badge-color:var(--primary-color)">${this._icon(mdiHandBackRight)}</span>`;
+    return html`<ha-card class="tile ${inactive ? "inactive" : ""}" style="--tile-color:${color}"
+        @click=${() => this._openRoom(room.id)} tabindex="0" role="button"
+        @keydown=${(e) => (e.key === "Enter" || e.key === " ") && this._openRoom(room.id)}>
+      <div class="tile-icon">${this._icon(hw.off ? mdiRadiatorOff : mdiRadiator)}${badge}</div>
+      <div class="tile-info">
+        <div class="tile-name">${room.name}</div>
+        <div class="tile-state">${this._fmtT(this._roomTemp(room))} · Soll ${this._fmtT(target)}</div>
+        <div class="tile-sub">${this._roomSub(room)}</div>
       </div>
-      <div class="tile-temps">
-        <div class="ist"><div><span class="big">${fmtN(this._roomTemp(room))}</span><span class="unit">°C</span></div><small>Ist</small></div>
-        <div class="soll ${manual ? "manual" : ""}"><span class="pill">${fmtT(target)}</span><small>${manual ? "Soll · manuell" : "Soll"}</small></div>
+    </ha-card>`;
+  }
+
+  _renderWeek() {
+    const today = this._data.status.weekday;
+    const options = this._draft.day_types.map((d) => ({ value: d.id, label: d.name }));
+    return html`<ha-card header="Wochenplan">
+      <div class="card-content week">
+        ${WEEKDAYS.map((w) => html`<div class="wk ${w === today ? "today" : ""}">
+          <span>${WEEKDAY_LABELS[w]}</span>
+          ${this._select("", this._draft.week[w], options, (v) => { if (v) { this._draft.week[w] = v; this._changed(); } })}
+        </div>`)}
+        <div class="secondary">Standardprofil je Wochentag. Für einzelne Tage oben unter „Profil heute“ umschalten.</div>
       </div>
-      <div class="tile-sub">${esc(this._roomSub(room))}</div>
-    </button>`;
+    </ha-card>`;
   }
 
   // ---------- Raumansicht
@@ -422,53 +511,77 @@ class HeatingControlCard extends HTMLElement {
     const hw = this._roomHw(room);
     const today = this._data.status.today;
     const src = this._src(room, today);
-    const profile = `„${esc(this._dtName(today))}“` + (src !== today ? ` wie „${esc(this._dtName(src))}“` : "");
-    let status;
-    if (hw.none) status = "Noch kein Thermostat zugeordnet, siehe Raum-Einstellungen unten.";
-    else if (hw.off) status = "Alle Thermostate stehen auf Aus und werden nicht angesteuert.";
-    else if (!this._draft.enabled) status = "Heating Control ist pausiert.";
-    else if (manual) {
-      status = `Manuell ${fmtT(target)} bis ${st.next_change || "Mitternacht"}, danach wieder laut Plan (${profile}).
-        <a href="#" data-act="reset" data-room="${esc(room.id)}">Zurück zum Plan</a>`;
-    } else {
-      status = `Laut Plan ${profile}${st.next_change ? `, ab ${st.next_change} ${fmtT(st.next_temp)}` : " bis Mitternacht"}.`;
+    const profile = `„${this._dtName(today)}“` + (src !== today ? ` (wie „${this._dtName(src)}“)` : "");
+    const controllable = !hw.none && !hw.off;
+    let status = nothing;
+    if (hw.none) {
+      status = html`<ha-alert alert-type="info">Noch kein Thermostat zugeordnet. Über den Stift ${this._config.header_settings ? "oben rechts" : ""} zuordnen.</ha-alert>`;
+    } else if (hw.off) {
+      status = html`<ha-alert alert-type="info">Alle Thermostate stehen auf Aus und werden nicht angesteuert.</ha-alert>`;
+    } else if (!this._draft.enabled) {
+      status = html`<ha-alert alert-type="warning">Heating Control ist pausiert.</ha-alert>`;
+    } else if (st.window_open) {
+      status = html`<ha-alert alert-type="info" title="Fenster offen">Der Raum ist auf Frostschutz, bis das Fenster wieder geschlossen ist.</ha-alert>`;
+    } else if (manual) {
+      status = html`<ha-alert alert-type="info" title="Manuell ${this._fmtT(target)} bis ${st.next_change || "Mitternacht"}">
+        Danach wieder laut Plan ${profile}.
+        <ha-button slot="action" appearance="plain" @click=${() => this._resetManual(room)}>Zurück zum Plan</ha-button>
+      </ha-alert>`;
     }
-
-    const trvs = room.climate_entities.map((id) => {
-      const s = this._state(id);
-      const a = s ? s.attributes : {};
-      let state = "nicht gefunden";
-      if (s && s.state === "unavailable") state = "nicht erreichbar";
-      else if (s) state = `${fmtT(a.current_temperature)} · Soll ${fmtT(a.temperature)}${s.state === "off" ? " · aus" : ""}`;
-      return `<div class="trv ${!s || s.state === "unavailable" ? "bad" : ""}">
-        <span>${esc(this._friendly(id))}</span>
-        <span class="trv-state">${a.hvac_action === "heating" ? FLAME : ""}${esc(state)}</span>
+    const label = manual ? "Manuell" : "Laut Plan";
+    const step = (d) => this._setManual(room, (this._target(room) ?? 20) + d);
+    const slider = customElements.get("ha-control-circular-slider");
+    const big = html`<div class="big ${manual ? "manual" : ""}">
+        <div class="big-label">${label}</div>
+        <div class="big-number">${this._fmtN(target)}<span class="big-unit">${this._unit}</span></div>
+        <div class="big-current">${this._icon(hw.heating ? mdiRadiator : mdiRadiator)}${hw.heating ? "Heizt · " : ""}Aktuell ${this._fmtT(this._roomTemp(room))}</div>
       </div>`;
-    }).join("");
+    return html`
+      ${status}
+      <div class="room-grid"><div class="col">
+      <ha-card class="thermostat">
+        <div class="dial">
+          ${slider ? html`<ha-control-circular-slider
+              .value=${target ?? 20} .current=${this._roomTemp(room) ?? undefined}
+              .min=${MIN_T} .max=${MAX_T} .step=${STEP} mode="start"
+              .disabled=${!controllable}
+              label="Solltemperatur"
+              @value-changed=${(e) => this._setManual(room, e.detail.value)}
+            ></ha-control-circular-slider>` : nothing}
+          ${big}
+        </div>
+        <div class="dial-buttons">
+          <ha-outlined-icon-button .disabled=${!controllable} label="Kälter" @click=${() => step(-STEP)}>${this._icon(mdiMinus)}</ha-outlined-icon-button>
+          <ha-outlined-icon-button .disabled=${!controllable} label="Wärmer" @click=${() => step(STEP)}>${this._icon(mdiPlus)}</ha-outlined-icon-button>
+        </div>
+        ${!manual && controllable && st.next_change ? html`<div class="secondary center">Laut Plan ${profile}, ab ${st.next_change} ${this._fmtT(st.next_temp)}</div>`
+          : !manual && controllable ? html`<div class="secondary center">Laut Plan ${profile} bis Mitternacht</div>` : nothing}
+      </ha-card>
+      ${room.climate_entities.length ? this._renderThermostats(room) : nothing}
+      </div><div class="col">${this._renderEditor(room)}</div></div>`;
+  }
 
-    return `<div class="room-head">
-        <button class="back" data-act="back" aria-label="Zurück zur Übersicht">‹</button>
-        <div class="room-title">${esc(room.name)}</div>
-      </div>
-      <section class="control" style="--accent:${tempColor(target)}">
-        <div class="ctl-ist">
-          <small>Raumtemperatur</small>
-          <div><span class="huge">${fmtN(this._roomTemp(room))}</span><span class="unit">°C</span></div>
-          ${hw.heating ? `<div class="heating">${FLAME} heizt</div>` : ""}
-        </div>
-        <div class="ctl-soll ${manual ? "manual" : ""}">
-          <small>Solltemperatur</small>
-          <div class="dial">
-            <button data-act="bump" data-room="${esc(room.id)}" data-d="-0.5" aria-label="kälter">−</button>
-            <span class="dial-val">${fmtN(target)}<span class="unit">°C</span></span>
-            <button data-act="bump" data-room="${esc(room.id)}" data-d="0.5" aria-label="wärmer">+</button>
-          </div>
-        </div>
-      </section>
-      <div class="hint status">${status}</div>
-      ${trvs ? `<div class="trvs">${trvs}</div>` : ""}
-      ${this._renderEditor(room)}
-      ${this._renderRoomSettings(room)}`;
+  _renderThermostats(room) {
+    return html`<ha-card header="Thermostate">
+      <ha-md-list>${room.climate_entities.map((id) => {
+        const s = this._state(id);
+        const a = s ? s.attributes : {};
+        let text = "Nicht gefunden";
+        if (s && s.state === "unavailable") text = "Nicht erreichbar";
+        else if (s) text = `${this._fmtT(a.current_temperature)} · Soll ${this._fmtT(a.temperature)}${s.state === "off" ? " · Aus" : a.hvac_action === "heating" ? " · Heizt" : ""}`;
+        const color = !s || s.state === "unavailable" ? "var(--error-color)"
+          : a.hvac_action === "heating" ? "var(--state-climate-heat-color, #ff8100)" : "var(--secondary-text-color)";
+        return html`<ha-md-list-item type="button" @click=${() => this._moreInfo(id)}>
+          <ha-svg-icon slot="start" style="color:${color}" .path=${s && s.state === "off" ? mdiRadiatorOff : mdiRadiator}></ha-svg-icon>
+          <span slot="headline">${this._friendly(id)}</span>
+          <span slot="supporting-text">${text}</span>
+        </ha-md-list-item>`;
+      })}</ha-md-list>
+    </ha-card>`;
+  }
+
+  _moreInfo(entityId) {
+    this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId }, bubbles: true, composed: true }));
   }
 
   _renderEditor(room) {
@@ -477,496 +590,499 @@ class HeatingControlCard extends HTMLElement {
     const src = this._src(room, tab);
     const linked = src !== tab;
     const points = room.schedules[src] || [];
-    const tabs = this._draft.day_types.map((d) => {
-      const s = this._src(room, d.id);
-      return `<button class="tab ${d.id === tab ? "on" : ""} ${s !== d.id ? "linked" : ""}" data-act="tab" data-room="${esc(room.id)}" data-id="${esc(d.id)}"
-        ${s !== d.id ? `title="wie ${esc(this._dtName(s))}"` : ""}>${esc(d.name)}${d.id === st.today ? " ·&nbsp;heute" : ""}</button>`;
-    }).join("");
-
+    const tabOptions = this._draft.day_types.map((d) => ({ value: d.id, label: d.id === st.today ? `${d.name} (heute)` : d.name }));
     // „wie Profil X“: nur Profile anbieten, die nicht (über Umwege) auf dieses Profil zeigen
-    const sameOpts = this._draft.day_types
+    const sameOptions = [{ value: NONE, label: "Eigener Plan" }, ...this._draft.day_types
       .filter((d) => d.id !== tab && this._src(room, d.id) !== tab)
-      .map((d) => `<option value="${esc(d.id)}" ${room.same_as && room.same_as[tab] === d.id ? "selected" : ""}>wie ${esc(d.name)}</option>`).join("");
-    const sameAs = sameOpts ? `<label class="sameas">Heizplan
-        <select data-keep data-act="sameas" data-room="${esc(room.id)}">
-          <option value="" ${linked ? "" : "selected"}>eigener Plan</option>${sameOpts}
-        </select></label>` : "";
-
-    // Zeitleiste
+      .map((d) => ({ value: d.id, label: `Wie ${d.name}` }))];
     const segs = points.map((p, i) => {
       const start = toMin(p.time), end = i + 1 < points.length ? toMin(points[i + 1].time) : 1440;
       const w = ((end - start) / 1440) * 100;
-      return `<div class="seg" style="width:${w}%;background:${tempColor(p.temp)}" title="${p.time} ${fmtT(p.temp)}">${w > 9 ? fmtT(p.temp) : ""}</div>`;
-    }).join("");
-    const nowMin = toMin(st.time);
-    const marker = tab === st.today ? `<div class="marker" style="left:${(nowMin / 1440) * 100}%"></div>` : "";
-
-    const rows = points.map((p, i) => `
-      <div class="pt">
-        ${i === 0 ? `<span class="time fixed">00:00</span>`
-          : `<input class="time" type="time" step="900" value="${p.time}" data-keep data-act="ptime" data-room="${esc(room.id)}" data-i="${i}">`}
-        <div class="setp">
-          <button data-act="ptemp" data-room="${esc(room.id)}" data-i="${i}" data-d="-0.5" aria-label="kälter">−</button>
-          <span class="tval" style="border-color:${tempColor(p.temp)}">${fmtT(p.temp)}</span>
-          <button data-act="ptemp" data-room="${esc(room.id)}" data-i="${i}" data-d="0.5" aria-label="wärmer">+</button>
+      return html`<div class="seg" style="width:${w}%;background:${tempColor(p.temp)}" title="${p.time} ${this._fmtT(p.temp)}">${w > 11 ? this._fmtT(p.temp) : ""}</div>`;
+    });
+    const marker = tab === st.today ? html`<div class="marker" style="left:${(toMin(st.time) / 1440) * 100}%"></div>` : nothing;
+    return html`<ha-card header="Heizplan">
+      <div class="card-content">
+        <div class="row2">
+          ${this._select("Profil", tab, tabOptions, (v) => { if (v) this._tab = { ...this._tab, [room.id]: v }; })}
+          ${sameOptions.length > 1 ? this._select("Plan", linked ? room.same_as[tab] : "", sameOptions, (v) => this._setSameAs(room, tab, v)) : nothing}
         </div>
-        ${i === 0 ? `<span class="del-ph"></span>` : `<button class="del" data-act="pdel" data-room="${esc(room.id)}" data-i="${i}" aria-label="löschen">✕</button>`}
-      </div>`).join("");
-
-    const copyOpts = this._draft.day_types.filter((d) => d.id !== tab)
-      .map((d) => `<option value="t:${esc(d.id)}">Profil ${esc(d.name)} (${esc(room.name)})</option>`).join("")
-      + this._draft.rooms.filter((r) => r.id !== room.id)
-        .map((r) => `<option value="r:${esc(r.id)}">${esc(this._dtName(tab))} aus ${esc(r.name)}</option>`).join("");
-
-    return `<section>
-      <h3>Heizplan je Profil</h3>
-      <div class="tabs">${tabs}</div>
-      ${sameAs}
-      <div class="timeline">${segs}${marker}</div>
-      <div class="ticks"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>
-      ${linked ? `<div class="hint">${esc(room.name)} nutzt an „${esc(this._dtName(tab))}“ den Plan von „${esc(this._dtName(src))}“. Änderungen daran gelten auch hier.
-        <a href="#" data-act="tab" data-room="${esc(room.id)}" data-id="${esc(src)}">Plan „${esc(this._dtName(src))}“ bearbeiten</a></div>` : `${rows}
-      <div class="actions">
-        <button class="btn" data-act="padd" data-room="${esc(room.id)}">+ Zeitpunkt</button>
-        ${copyOpts ? `<select data-keep data-act="copy" data-room="${esc(room.id)}">
-          <option value="">Übernehmen von …</option>${copyOpts}</select>` : ""}
-      </div>`}
-    </section>`;
+        <div class="timeline">${segs}${marker}</div>
+        <div class="ticks"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>
+        ${linked ? html`<div class="secondary">${room.name} nutzt an „${this._dtName(tab)}“ den Plan von „${this._dtName(src)}“. Änderungen daran gelten auch hier.</div>` : html`
+          <div class="points">${points.map((p, i) => this._renderPoint(room, points, p, i))}</div>`}
+      </div>
+      <div class="card-actions">
+        ${linked
+          ? html`<ha-button appearance="plain" @click=${() => { this._tab = { ...this._tab, [room.id]: src }; }}>Plan „${this._dtName(src)}“ bearbeiten</ha-button>`
+          : html`<ha-button appearance="plain" @click=${() => this._addPoint(points)}>
+              <ha-svg-icon slot="start" .path=${mdiPlaylistPlus}></ha-svg-icon>Zeitpunkt</ha-button>
+            <ha-button appearance="plain" @click=${() => this._openCopyDialog(room, tab)}>
+              <ha-svg-icon slot="start" .path=${mdiContentCopy}></ha-svg-icon>Übernehmen</ha-button>`}
+      </div>
+    </ha-card>`;
   }
 
-  _renderRoomSettings(room) {
-    const open = !!this._roomSettings[room.id];
-    return `<section>
-      <button class="sect-toggle" data-act="rsettings" data-room="${esc(room.id)}">${open ? "▾" : "▸"} Raum-Einstellungen</button>
-      ${open ? this._renderRoomForm(room) : ""}
-    </section>`;
+  _renderPoint(room, points, p, i) {
+    const first = i === 0;
+    const setTime = (v) => {
+      const t = (v || "").slice(0, 5);
+      if (!/^\d\d:\d\d$/.test(t) || t === p.time) return;
+      if (t === "00:00" || points.some((q, j) => j !== i && q.time === t)) {
+        this._toast("Uhrzeit ungültig oder schon vergeben");
+        this._draft = { ...this._draft };
+        return;
+      }
+      p.time = t;
+      points.sort((x, y) => toMin(x.time) - toMin(y.time));
+      this._changed();
+    };
+    return html`<div class="pt">
+      <div class="pt-time">
+        <ha-selector .hass=${this.hass} .selector=${{ time: { no_second: true } }} .value=${`${p.time}:00`}
+          .disabled=${first} .required=${true} @value-changed=${(e) => setTime(e.detail.value)}></ha-selector>
+      </div>
+      <div class="pt-temp" style="--pt-color:${tempColor(p.temp)}">
+        <ha-icon-button .path=${mdiMinus} label="Kälter" @click=${() => { p.temp = clamp(p.temp - STEP); this._changed(); }}></ha-icon-button>
+        <span>${this._fmtT(p.temp)}</span>
+        <ha-icon-button .path=${mdiPlus} label="Wärmer" @click=${() => { p.temp = clamp(p.temp + STEP); this._changed(); }}></ha-icon-button>
+      </div>
+      ${first ? html`<span class="pt-del"></span>` : html`<ha-icon-button class="pt-del" .path=${mdiDeleteOutline} label="Zeitpunkt löschen"
+        @click=${() => { points.splice(i, 1); this._changed(); }}></ha-icon-button>`}
+    </div>`;
   }
 
-  // ---------- Übersicht, unten
-
-  _renderWeek() {
-    const today = this._data.status.weekday;
-    const opts = (sel) => this._draft.day_types.map((d) =>
-      `<option value="${esc(d.id)}" ${d.id === sel ? "selected" : ""}>${esc(d.name)}</option>`).join("");
-    const rows = WEEKDAYS.map((w) => `
-      <label class="wk ${w === today ? "today" : ""}">
-        <span>${WEEKDAY_LABELS[w]}</span>
-        <select data-keep data-act="week" data-day="${w}">${opts(this._draft.week[w])}</select>
-      </label>`).join("");
-    return `<section><h3>Wochenplan</h3><div class="week">${rows}</div>
-      <div class="hint">Standardprofil je Wochentag. Für einzelne Tage oben unter „Profil heute“ umschalten.</div></section>`;
+  _addPoint(pts) {
+    // In die größte Lücke einfügen
+    let best = { gap: -1, at: 0, temp: 20 };
+    pts.forEach((p, j) => {
+      const start = toMin(p.time), end = j + 1 < pts.length ? toMin(pts[j + 1].time) : 1440;
+      if (end - start > best.gap) best = { gap: end - start, at: start + Math.floor((end - start) / 2 / 15) * 15, temp: p.temp };
+    });
+    if (best.gap < 30) return;
+    pts.push({ time: `${pad2(Math.floor(best.at / 60))}:${pad2(best.at % 60)}`, temp: best.temp });
+    pts.sort((x, y) => toMin(x.time) - toMin(y.time));
+    this._changed();
   }
 
-  _renderSettings() {
-    const open = this._settingsOpen;
-    let inner = "";
-    if (open) {
-      const d = this._draft;
-      const roomList = d.rooms.map((r) => `
-        <div class="srow">
-          <span><b>${esc(r.name)}</b><small>${r.climate_entities.length} Thermostat(e)${r.wall_thermostat ? " · Wandthermostat" : ""}${r.temp_sensor ? " · Sensor" : ""}</small></span>
-          <button class="btn small" data-act="redit" data-room="${esc(r.id)}">Bearbeiten</button>
-        </div>`).join("");
-      const dts = d.day_types.map((t, i) => `
-        <div class="srow">
-          <input type="text" value="${esc(t.name)}" maxlength="40" data-keep data-act="dtname" data-i="${i}">
-          ${d.day_types.length > 1 ? `<button class="del" data-act="dtdel" data-i="${i}" aria-label="löschen">✕</button>` : ""}
-        </div>`).join("");
-      // Nur Sensoren der Integration „Workday“ anbieten (plus den bisher gewählten).
-      const binaries = this._entities("binary_sensor").filter((id) =>
-        id === d.workday_entity || this._hass.entities?.[id]?.platform === "workday");
-      const holidayOpts = `<option value="">– kein Feiertagssensor –</option>` + binaries.map((id) =>
-        `<option value="${esc(id)}" ${id === d.workday_entity ? "selected" : ""}>${esc(this._friendly(id))}</option>`).join("");
-      const holidayType = d.day_types.map((t) =>
-        `<option value="${esc(t.id)}" ${t.id === d.holiday_day_type ? "selected" : ""}>${esc(t.name)}</option>`).join("");
-      inner = `
-        <h4>Räume</h4>${roomList}
-        <div class="srow"><input type="text" placeholder="Neuer Raum, z. B. Wohnzimmer" maxlength="40" data-keep id="newroom">
-          <button class="btn small" data-act="radd">Anlegen</button></div>
-        <h4>Profile</h4>${dts}
-        <div class="srow"><input type="text" placeholder="Neues Profil, z. B. Gäste" maxlength="40" data-keep id="newdt">
-          <button class="btn small" data-act="dtadd">Anlegen</button></div>
-        <div class="hint">Ein neues Profil startet in jedem Raum als Kopie des heutigen Heizplans.</div>
-        <h4>Fenster</h4>
-        <label class="check"><input type="checkbox" data-act="trvwin" ${d.trv_window_detection ? "checked" : ""}>
-          Eigene Fenstererkennung der Thermostate einschalten (SONOFF TRVZB: erkennt einen Temperatursturz am Heizkörper)</label>
-        <label class="field"><span>Temperatur bei offenem Fenster (°C, nur mit Fensterkontakten)</span>
-          <input type="number" min="4" max="35" step="0.5" value="${esc(d.window_temp ?? 7)}" data-keep data-act="wintemp"></label>
-        <label class="field"><span>Verzögerung, bis ein offenes Fenster zählt (Sekunden)</span>
-          <input type="number" min="0" max="600" step="10" value="${esc(d.window_delay ?? 60)}" data-keep data-act="windelay"></label>
-        <h4>Feiertage</h4>
-        <label class="field"><span>Arbeitstag-Sensor (Integration „Workday“)</span>
-          <select data-keep data-act="workday">${holidayOpts}</select></label>
-        ${binaries.length ? "" : `<div class="hint">Noch kein Workday-Sensor vorhanden. Unter Einstellungen → Geräte &amp; Dienste die Integration „Workday“ hinzufügen (Deutschland, Region z. B. Bayern oder Augsburg).</div>`}
-        <label class="field"><span>An Feiertagen (Mo–Fr) gilt</span>
-          <select data-keep data-act="holidaytype">${holidayType}</select></label>`;
-    }
-    return `<section>
-      <button class="sect-toggle" data-act="settings">${open ? "▾" : "▸"} Einstellungen</button>
-      ${inner}
-    </section>`;
+  _setSameAs(room, tab, v) {
+    room.same_as = { ...(room.same_as || {}) };
+    if (v) room.same_as[tab] = v;
+    else delete room.same_as[tab];
+    this._changed();
   }
 
-  _renderWindowSensors(r) {
-    // Nur Kontakte, die sich als Fenster, Tür oder Öffnung melden (plus bereits gewählte)
-    const contacts = this._entities("binary_sensor", (s) =>
-      ["window", "door", "opening", "garage_door"].includes(s.attributes.device_class))
-      .filter((id) => !id.startsWith("binary_sensor.heating_control"));
-    const ids = [...new Set([...(r.window_sensors || []), ...contacts])];
-    if (!ids.length) {
-      return `<div class="field"><span>Fensterkontakte</span><div class="hint">Keine Fenster- oder Türkontakte gefunden. Ohne Kontakte kann die eigene Erkennung der Thermostate genutzt werden (Einstellungen → Fenster).</div></div>`;
-    }
-    const checks = ids.map((id) => `
-      <label class="check"><input type="checkbox" data-act="rwin" data-room="${esc(r.id)}" data-entity="${esc(id)}" ${(r.window_sensors || []).includes(id) ? "checked" : ""}>
-        ${esc(this._friendly(id))}</label>`).join("");
-    return `<div class="field"><span>Fensterkontakte (Raum geht auf Frostschutz, solange ein Fenster offen ist)</span><div class="checks">${checks}</div></div>`;
-  }
+  // ---------- Bearbeiten: Raum
 
-  _renderRoomForm(r) {
+  _renderRoomEdit(r) {
     // Thermostate, die schon einem anderen Raum gehören, nicht anbieten
     const used = new Set(this._draft.rooms.filter((o) => o.id !== r.id)
       .flatMap((o) => [...o.climate_entities, o.wall_thermostat].filter(Boolean)));
     const climates = this._entities("climate").filter((id) => !used.has(id));
-    const trvs = climates.filter((id) => id !== r.wall_thermostat).map((id) => `
-      <label class="check"><input type="checkbox" data-act="rtrv" data-room="${esc(r.id)}" data-entity="${esc(id)}" ${r.climate_entities.includes(id) ? "checked" : ""}>
-        ${esc(this._friendly(id))}</label>`).join("") || `<div class="hint">Keine Thermostate gefunden.</div>`;
-    const wallOpts = `<option value="">– keins –</option>` + climates.filter((id) => !r.climate_entities.includes(id))
-      .map((id) => `<option value="${esc(id)}" ${id === r.wall_thermostat ? "selected" : ""}>${esc(this._friendly(id))}</option>`).join("");
+    const opt = (id) => ({ value: id, label: this._friendly(id) });
+    const trvOptions = climates.filter((id) => id !== r.wall_thermostat).map(opt);
+    const wallOptions = [{ value: NONE, label: "Keins" }, ...climates.filter((id) => !r.climate_entities.includes(id)).map(opt)];
     const temps = this._entities("sensor", (s) => s.attributes.device_class === "temperature"
       || ["°C", "°F"].includes(s.attributes.unit_of_measurement));
-    const sensorOpts = `<option value="">– Temperatur der Heizkörperthermostate –</option>`
-      + [...(r.wall_thermostat ? [r.wall_thermostat] : []), ...temps].map((id) =>
-        `<option value="${esc(id)}" ${id === r.temp_sensor ? "selected" : ""}>${esc(this._friendly(id))}</option>`).join("");
-    return `<div class="rform">
-      <label class="field"><span>Name</span>
-        <input type="text" value="${esc(r.name)}" maxlength="40" data-keep data-act="rname" data-room="${esc(r.id)}"></label>
-      <div class="field"><span>Heizkörperthermostate</span><div class="checks">${trvs}</div></div>
-      ${this._renderWindowSensors(r)}
-      <label class="field"><span>Wandthermostat (Sollwert-Änderung gilt bis zum nächsten Zeitblock)</span>
-        <select data-keep data-act="rwall" data-room="${esc(r.id)}">${wallOpts}</select></label>
-      <label class="field"><span>Raumtemperatur von</span>
-        <select data-keep data-act="rsensor" data-room="${esc(r.id)}">${sensorOpts}</select></label>
-      ${r.temp_sensor ? `<label class="check"><input type="checkbox" data-act="rext" data-room="${esc(r.id)}" ${r.external_sensor ? "checked" : ""}>
-        Als externen Sensor an die Thermostate senden (z. B. SONOFF TRVZB)</label>` : ""}
-      <button class="btn danger small" data-act="rdel" data-room="${esc(r.id)}">Raum löschen</button>
-    </div>`;
+    const sensorOptions = [{ value: NONE, label: "Temperatur der Heizkörperthermostate" },
+      ...[...(r.wall_thermostat ? [r.wall_thermostat] : []), ...temps].map(opt)];
+    const contacts = this._entities("binary_sensor", (s) =>
+      ["window", "door", "opening", "garage_door"].includes(s.attributes.device_class));
+    const winIds = [...new Set([...(r.window_sensors || []), ...contacts])];
+    return html`
+      <ha-card header="Raum">
+        <div class="card-content form">
+          <ha-selector .hass=${this.hass} label="Name" .selector=${{ text: {} }} .value=${r.name} .required=${true}
+            @value-changed=${(e) => { const v = (e.detail.value || "").trim(); if (v) { r.name = v; this._changed(); } }}></ha-selector>
+        </div>
+      </ha-card>
+      <ha-card header="Heizkörperthermostate">
+        <div class="card-content form">
+          ${trvOptions.length ? this._select("", r.climate_entities, trvOptions, (v) => {
+            r.climate_entities = Array.isArray(v) ? v : []; this._changed();
+          }, { multiple: true, mode: "list" }) : html`<div class="secondary">Keine freien Thermostate gefunden.</div>`}
+        </div>
+      </ha-card>
+      <ha-card header="Temperatur">
+        <div class="card-content form">
+          ${this._select("Wandthermostat", r.wall_thermostat || "", wallOptions, (v) => {
+            r.wall_thermostat = v || null;
+            if (r.temp_sensor && r.temp_sensor.startsWith("climate.") && r.temp_sensor !== r.wall_thermostat) r.temp_sensor = null;
+            this._changed();
+          })}
+          <div class="secondary">Sollwert-Änderungen am Wandthermostat gelten bis zum nächsten Zeitblock.</div>
+          ${this._select("Raumtemperatur von", r.temp_sensor || "", sensorOptions, (v) => {
+            r.temp_sensor = v || null; r.external_sensor = !!r.temp_sensor; this._changed();
+          })}
+        </div>
+        ${r.temp_sensor ? this._switchRow("Als externen Sensor an die Thermostate senden", "Zum Beispiel für SONOFF TRVZB",
+          r.external_sensor, (v) => { r.external_sensor = v; this._changed(); }) : nothing}
+      </ha-card>
+      <ha-card header="Fensterkontakte">
+        <div class="card-content form">
+          ${winIds.length ? html`
+            <div class="secondary">Der Raum geht auf Frostschutz, solange ein Fenster offen ist.</div>
+            ${this._select("", r.window_sensors || [], winIds.map(opt), (v) => {
+              r.window_sensors = Array.isArray(v) ? v : []; this._changed();
+            }, { multiple: true, mode: "list" })}`
+          : html`<div class="secondary">Keine Fenster- oder Türkontakte gefunden. Ohne Kontakte kann die eigene Erkennung der Thermostate helfen (Einstellungen → Fenster).</div>`}
+        </div>
+      </ha-card>
+      <ha-card>
+        <div class="card-actions danger-actions">
+          <ha-button variant="danger" appearance="plain" @click=${() => this._confirm(`Raum „${r.name}“ löschen?`,
+            "Der Raum wird mit allen Heizplänen gelöscht. Die Thermostate selbst bleiben unverändert.", "Löschen", () => {
+              this._draft.rooms = this._draft.rooms.filter((x) => x !== r);
+              this._editing = false;
+              this._closeRoom();
+              this._changed();
+            })}>
+            <ha-svg-icon slot="start" .path=${mdiDeleteOutline}></ha-svg-icon>Raum löschen</ha-button>
+        </div>
+      </ha-card>`;
   }
 
-  // ------------------------------------------------------------ Ereignisse
+  // ---------- Bearbeiten: allgemeine Einstellungen
 
-  _bind() {
-    const root = this.shadowRoot;
-    root.querySelectorAll("[data-act]").forEach((el) => {
-      const ev = ["INPUT", "SELECT"].includes(el.tagName) && el.type !== "checkbox" ? "change" : "click";
-      if (el.tagName === "INPUT" && el.type === "checkbox") {
-        el.addEventListener("change", (e) => this._act(e, el));
-      } else {
-        el.addEventListener(ev, (e) => this._act(e, el));
+  _renderSettings() {
+    const d = this._draft;
+    // Nur Sensoren der Integration „Workday“ anbieten (plus den bisher gewählten).
+    const binaries = this._entities("binary_sensor").filter((id) =>
+      id === d.workday_entity || this.hass.entities?.[id]?.platform === "workday");
+    const dtOptions = d.day_types.map((t) => ({ value: t.id, label: t.name }));
+    return html`
+      <ha-card header="Allgemein">
+        ${this._switchRow("Heizungssteuerung aktiv", "Aus: Heating Control stellt keine Thermostate mehr.",
+          d.enabled, (v) => { d.enabled = v; this._changed(); })}
+      </ha-card>
+      <ha-card header="Räume">
+        <ha-md-list>
+          ${d.rooms.map((r) => html`<ha-md-list-item type="button" @click=${() => this._openRoom(r.id)}>
+            <ha-svg-icon slot="start" .path=${mdiRadiator}></ha-svg-icon>
+            <span slot="headline">${r.name}</span>
+            <span slot="supporting-text">${r.climate_entities.length} Thermostat${r.climate_entities.length === 1 ? "" : "e"}${r.wall_thermostat ? " · Wandthermostat" : ""}${r.temp_sensor ? " · Sensor" : ""}${(r.window_sensors || []).length ? " · Fensterkontakt" : ""}</span>
+            <ha-icon-next slot="end"></ha-icon-next>
+          </ha-md-list-item>`)}
+        </ha-md-list>
+        <div class="card-actions">
+          <ha-button appearance="plain" @click=${() => this._openNameDialog("room")}>
+            <ha-svg-icon slot="start" .path=${mdiHomePlus}></ha-svg-icon>Raum hinzufügen</ha-button>
+        </div>
+      </ha-card>
+      <ha-card header="Profile">
+        <ha-md-list>
+          ${d.day_types.map((t, i) => html`<ha-md-list-item type="button" @click=${() => this._openNameDialog("rename", i)}>
+            <span slot="headline">${t.name}</span>
+            <span slot="supporting-text">${WEEKDAYS.filter((w) => d.week[w] === t.id).map((w) => WEEKDAY_LABELS[w].slice(0, 2)).join(", ") || "an keinem Wochentag"}</span>
+            ${d.day_types.length > 1 ? html`<ha-icon-button slot="end" .path=${mdiDeleteOutline} label="Profil löschen"
+              @click=${(e) => { e.stopPropagation(); this._deleteDayType(i); }}></ha-icon-button>` : nothing}
+          </ha-md-list-item>`)}
+        </ha-md-list>
+        <div class="card-actions">
+          <ha-button appearance="plain" @click=${() => this._openNameDialog("daytype")}>
+            <ha-svg-icon slot="start" .path=${mdiPlus}></ha-svg-icon>Profil hinzufügen</ha-button>
+        </div>
+      </ha-card>
+      <ha-card header="Feiertage">
+        <div class="card-content form">
+          ${this._select("Arbeitstag-Sensor (Integration „Workday“)", d.workday_entity || "",
+            [{ value: NONE, label: "Kein Feiertagssensor" }, ...binaries.map((id) => ({ value: id, label: this._friendly(id) }))],
+            (v) => { d.workday_entity = v || null; this._changed(); })}
+          ${binaries.length ? nothing : html`<div class="secondary">Noch kein Workday-Sensor vorhanden. Unter Einstellungen → Geräte & Dienste die Integration „Workday“ hinzufügen (Deutschland, Region z. B. Bayern oder Augsburg).</div>`}
+          ${this._select("An Feiertagen (Mo–Fr) gilt", d.holiday_day_type, dtOptions,
+            (v) => { if (v) { d.holiday_day_type = v; this._changed(); } })}
+        </div>
+      </ha-card>
+      <ha-card header="Fenster">
+        ${this._switchRow("Eigene Fenstererkennung der Thermostate", "SONOFF TRVZB erkennt einen Temperatursturz am Heizkörper",
+          d.trv_window_detection, (v) => { d.trv_window_detection = v; this._changed(); })}
+        <div class="card-content form">
+          <ha-selector .hass=${this.hass} label="Temperatur bei offenem Fenster" helper="Nur mit Fensterkontakten"
+            .selector=${{ number: { min: MIN_T, max: MAX_T, step: STEP, mode: "box", unit_of_measurement: this._unit } }}
+            .value=${d.window_temp ?? 7}
+            @value-changed=${(e) => { const v = num(e.detail.value); if (v != null && v >= MIN_T && v <= MAX_T) { d.window_temp = v; this._changed(); } }}></ha-selector>
+          <ha-selector .hass=${this.hass} label="Verzögerung, bis ein offenes Fenster zählt"
+            .selector=${{ number: { min: 0, max: 600, step: 10, mode: "box", unit_of_measurement: "s" } }}
+            .value=${d.window_delay ?? 60}
+            @value-changed=${(e) => { const v = num(e.detail.value); if (v != null && v >= 0 && v <= 600) { d.window_delay = v; this._changed(); } }}></ha-selector>
+        </div>
+      </ha-card>`;
+  }
+
+  _deleteDayType(i) {
+    const d = this._draft;
+    const gone = d.day_types[i];
+    this._confirm(`Profil „${gone.name}“ löschen?`, "Das Profil wird mit allen zugehörigen Heizplänen gelöscht.", "Löschen", () => {
+      d.day_types.splice(i, 1);
+      const fallback = d.day_types[0].id;
+      for (const w of WEEKDAYS) if (d.week[w] === gone.id) d.week[w] = fallback;
+      if (d.holiday_day_type === gone.id) d.holiday_day_type = fallback;
+      if (d.override && d.override.day_type === gone.id) d.override = null;
+      for (const r of d.rooms) {
+        delete r.schedules[gone.id];
+        // „wie Profil“ auf das gelöschte Profil endet, der Raum nutzt wieder den eigenen Plan
+        for (const [k, v] of Object.entries(r.same_as || {})) if (k === gone.id || v === gone.id) delete r.same_as[k];
       }
+      const tab = { ...this._tab };
+      for (const k of Object.keys(tab)) if (tab[k] === gone.id) delete tab[k];
+      this._tab = tab;
+      this._changed();
     });
   }
 
-  _act(e, el) {
-    const a = el.dataset.act;
-    const room = el.dataset.room ? this._room(el.dataset.room) : null;
-    const i = el.dataset.i !== undefined ? Number(el.dataset.i) : null;
-    if (el.tagName === "A" || el.tagName === "BUTTON") e.preventDefault();
-    const d = this._draft;
-    const st = this._data && this._data.status;
-    const tab = room ? (this._tab[room.id] || st.today) : null;
-    const pts = room ? room.schedules[this._src(room, tab)] : null;
+  // ------------------------------------------------------------ Dialoge
 
-    switch (a) {
-      case "enabled":
-        d.enabled = el.checked; this._changed(); return;
-      case "today":
-        this._ws({ type: "heating_control/set_today", day_type: el.dataset.id }); return;
-      case "peropen":
-        this._periodForm = this._periodDefaults(); this._render(); return;
-      case "percancel":
-        this._periodForm = null; this._render(); return;
-      case "perstart":
-        this._periodForm.start = el.value; return;
-      case "perend":
-        this._periodForm.end = el.value; return;
-      case "pertype":
-        this._periodForm.day_type = el.value; return;
-      case "persave": {
-        const f = this._periodForm;
-        this._ws({ type: "heating_control/set_period", start: f.start, end: f.end, day_type: f.day_type })
-          .then((ok) => { if (ok) { this._periodForm = null; this._saveState = ""; this._render(); } });
-        return;
-      }
-      case "perclear":
-        this._ws(el.dataset.start
-          ? { type: "heating_control/clear_period", start: el.dataset.start }
-          : { type: "heating_control/clear_period" });
-        return;
-      case "open":
-        this._openRoom(room.id); return;
-      case "back":
-        this._closeRoom(); return;
-      case "tab":
-        this._tab[room.id] = el.dataset.id; this._render(); return;
-      case "bump":
-        this._bumpManual(room, Number(el.dataset.d)); return;
-      case "reset":
-        delete this._pendingManual[room.id];
-        clearTimeout(this._manualTimer[room.id]);
-        this._ws({ type: "heating_control/reset_manual", room_id: room.id }); return;
-      case "ptemp":
-        pts[i].temp = Math.max(MIN_T, Math.min(MAX_T, pts[i].temp + Number(el.dataset.d)));
-        this._changed(); return;
-      case "ptime": {
-        const v = el.value;
-        if (!/^\d\d:\d\d$/.test(v) || v === "00:00" || pts.some((p, j) => j !== i && p.time === v)) {
-          this._saveState = "error:Uhrzeit ungültig oder doppelt"; this._render(); return;
-        }
-        pts[i].time = v; pts.sort((x, y) => toMin(x.time) - toMin(y.time)); this._changed(); return;
-      }
-      case "pdel":
-        pts.splice(i, 1); this._changed(); return;
-      case "padd": {
-        // In die größte Lücke einfügen
-        let best = { gap: -1, at: 0, temp: 20 };
-        pts.forEach((p, j) => {
-          const start = toMin(p.time), end = j + 1 < pts.length ? toMin(pts[j + 1].time) : 1440;
-          if (end - start > best.gap) best = { gap: end - start, at: start + Math.floor((end - start) / 2 / 15) * 15, temp: p.temp };
-        });
-        if (best.gap < 30) return;
-        const h = String(Math.floor(best.at / 60)).padStart(2, "0"), m = String(best.at % 60).padStart(2, "0");
-        pts.push({ time: `${h}:${m}`, temp: best.temp });
-        pts.sort((x, y) => toMin(x.time) - toMin(y.time));
-        this._changed(); return;
-      }
-      case "copy": {
-        const v = el.value;
-        if (!v) return;
-        let src;
-        if (v.startsWith("t:")) src = room.schedules[this._src(room, v.slice(2))];
-        else { const other = this._room(v.slice(2)); src = other.schedules[this._src(other, tab)]; }
-        if (src) room.schedules[tab] = clone(src);
-        this._changed(); return;
-      }
-      case "sameas":
-        room.same_as = { ...(room.same_as || {}) };
-        if (el.value) room.same_as[tab] = el.value;
-        else delete room.same_as[tab];
-        this._changed(); return;
-      case "week":
-        d.week[el.dataset.day] = el.value; this._changed(); return;
-      case "settings":
-        this._settingsOpen = !this._settingsOpen; this._render(); return;
-      case "rsettings":
-        this._roomSettings[room.id] = !this._roomSettings[room.id]; this._render(); return;
-      case "redit":
-        this._openRoom(room.id, true); return;
-      case "rname":
-        if (el.value.trim()) { room.name = el.value.trim(); this._changed(); } return;
-      case "rtrv": {
-        const id = el.dataset.entity;
-        room.climate_entities = el.checked
-          ? [...room.climate_entities, id] : room.climate_entities.filter((x) => x !== id);
-        this._changed(); return;
-      }
-      case "rwall":
-        room.wall_thermostat = el.value || null;
-        if (room.temp_sensor && room.temp_sensor.startsWith("climate.") && room.temp_sensor !== room.wall_thermostat) room.temp_sensor = null;
-        this._changed(); return;
-      case "rsensor":
-        room.temp_sensor = el.value || null;
-        room.external_sensor = !!room.temp_sensor;
-        this._changed(); return;
-      case "rwin": {
-        const id = el.dataset.entity, cur = room.window_sensors || [];
-        room.window_sensors = el.checked ? [...cur, id] : cur.filter((x) => x !== id);
-        this._changed(); return;
-      }
-      case "trvwin":
-        d.trv_window_detection = el.checked; this._changed(); return;
-      case "wintemp": {
-        const v = Number(el.value);
-        if (Number.isFinite(v) && v >= MIN_T && v <= MAX_T) { d.window_temp = v; this._changed(); }
-        return;
-      }
-      case "windelay": {
-        const v = Math.round(Number(el.value));
-        if (Number.isFinite(v) && v >= 0 && v <= 600) { d.window_delay = v; this._changed(); }
-        return;
-      }
-      case "rext":
-        room.external_sensor = el.checked; this._changed(); return;
-      case "rdel":
-        if (!confirm(`Raum „${room.name}“ mit allen Heizplänen löschen?`)) return;
-        d.rooms = d.rooms.filter((r) => r !== room);
-        if (this._view === room.id) this._closeRoom();
-        this._changed(); return;
-      case "radd": {
-        const input = this.shadowRoot.getElementById("newroom");
-        const name = input.value.trim();
-        if (!name) return;
+  _confirm(title, text, confirmText, onConfirm) {
+    this._dialog = { kind: "confirm", title, text, confirmText, onConfirm };
+  }
+
+  _openNameDialog(mode, index) {
+    const titles = { room: "Raum hinzufügen", daytype: "Profil hinzufügen", rename: "Profil umbenennen" };
+    const value = mode === "rename" ? this._draft.day_types[index].name : "";
+    this._dialog = { kind: "name", mode, index, title: titles[mode], value };
+  }
+
+  _openPeriodDialog() {
+    const start = new Date();
+    start.setSeconds(0, 0);
+    const end = new Date(start.getTime() + 7 * 864e5);
+    const away = this._draft.day_types.find((d) => d.id === "abwesend") || this._draft.day_types[0];
+    this._dialog = { kind: "period", title: "Zeitraum planen", start: localKey(start), end: localKey(end), day_type: away.id };
+  }
+
+  _openCopyDialog(room, tab) {
+    const options = [
+      ...this._draft.day_types.filter((d) => d.id !== tab).map((d) => ({ value: `t:${d.id}`, label: `Profil ${d.name} (${room.name})` })),
+      ...this._draft.rooms.filter((r) => r.id !== room.id).map((r) => ({ value: `r:${r.id}`, label: `${this._dtName(tab)} aus ${r.name}` })),
+    ];
+    this._dialog = { kind: "copy", title: `Plan „${this._dtName(tab)}“ übernehmen`, room, tab, options, value: options[0]?.value || "" };
+  }
+
+  _closeDialog() { this._dialog = null; }
+
+  _submitDialog() {
+    const g = this._dialog;
+    const d = this._draft;
+    if (!g) return;
+    if (g.kind === "confirm") {
+      this._dialog = null;
+      g.onConfirm();
+      return;
+    }
+    if (g.kind === "name") {
+      const name = (g.value || "").trim();
+      if (!name) return;
+      if (g.mode === "rename") d.day_types[g.index].name = name;
+      else if (g.mode === "room") {
         const id = slug(name, new Set(d.rooms.map((r) => r.id)));
-        d.rooms.push({ id, name, climate_entities: [], temp_sensor: null, wall_thermostat: null, external_sensor: false, schedules: {}, same_as: {} });
-        this._changed();
-        this._openRoom(id, true); return;
-      }
-      case "dtname":
-        if (el.value.trim()) { d.day_types[i].name = el.value.trim(); this._changed(); } return;
-      case "dtdel": {
-        const gone = d.day_types[i];
-        if (!confirm(`Profil „${gone.name}“ mit allen zugehörigen Heizplänen löschen?`)) return;
-        d.day_types.splice(i, 1);
-        const fallback = d.day_types[0].id;
-        for (const w of WEEKDAYS) if (d.week[w] === gone.id) d.week[w] = fallback;
-        if (d.holiday_day_type === gone.id) d.holiday_day_type = fallback;
-        if (d.override && d.override.day_type === gone.id) d.override = null;
-        for (const r of d.rooms) {
-          delete r.schedules[gone.id];
-          // „wie Profil“ auf das gelöschte Profil endet, der Raum nutzt wieder den eigenen Plan
-          for (const [k, v] of Object.entries(r.same_as || {})) if (k === gone.id || v === gone.id) delete r.same_as[k];
-        }
-        for (const k of Object.keys(this._tab)) if (this._tab[k] === gone.id) delete this._tab[k];
-        this._changed(); return;
-      }
-      case "dtadd": {
-        const input = this.shadowRoot.getElementById("newdt");
-        const name = input.value.trim();
-        if (!name) return;
+        d.rooms.push({ id, name, climate_entities: [], temp_sensor: null, wall_thermostat: null, external_sensor: false, window_sensors: [], schedules: {}, same_as: {} });
+        this._openRoom(id);
+      } else {
         const id = slug(name, new Set(d.day_types.map((t) => t.id)));
         d.day_types.push({ id, name });
         // Neues Profil startet als Kopie des heutigen Plans
-        for (const r of d.rooms) r.schedules[id] = clone(r.schedules[this._src(r, st.today)] || [{ time: "00:00", temp: 18 }]);
-        this._changed(); return;
+        const today = this._data.status.today;
+        for (const r of d.rooms) r.schedules[id] = clone(r.schedules[this._src(r, today)] || [{ time: "00:00", temp: 18 }]);
       }
-      case "workday":
-        d.workday_entity = el.value || null; this._changed(); return;
-      case "holidaytype":
-        d.holiday_day_type = el.value; this._changed(); return;
-      default:
+      this._dialog = null;
+      this._changed();
+      return;
+    }
+    if (g.kind === "period") {
+      if (!g.start || !g.end || g.end <= g.start) { this._toast("Das Ende muss nach dem Beginn liegen"); return; }
+      this._ws({ type: "heating_control/set_period", start: g.start, end: g.end, day_type: g.day_type })
+        .then((ok) => { if (ok) this._dialog = null; });
+      return;
+    }
+    if (g.kind === "copy") {
+      const v = g.value;
+      if (!v) return;
+      const room = g.room;
+      let src;
+      if (v.startsWith("t:")) src = room.schedules[this._src(room, v.slice(2))];
+      else { const other = this._room(v.slice(2)); src = other.schedules[this._src(other, g.tab)]; }
+      if (src) room.schedules[g.tab] = clone(src);
+      this._dialog = null;
+      this._changed();
     }
   }
+
+  // Datum und Uhrzeit (ohne Sekunden) für den Zeitraum-Dialog, Wert als „JJJJ-MM-TTTHH:MM“
+  _dateTime(label, key, value) {
+    const [date, time] = value.split("T");
+    const set = (d, t) => { this._dialog = { ...this._dialog, [key]: `${d}T${t.slice(0, 5)}` }; };
+    return html`<div class="dt">
+      <ha-selector .hass=${this.hass} .label=${label} .selector=${{ date: {} }} .value=${date} .required=${true}
+        @value-changed=${(e) => e.detail.value && set(e.detail.value, time)}></ha-selector>
+      <ha-selector .hass=${this.hass} .selector=${{ time: { no_second: true } }} .value=${`${time}:00`} .required=${true}
+        @value-changed=${(e) => e.detail.value && set(date, e.detail.value)}></ha-selector>
+    </div>`;
+  }
+
+  _renderDialog() {
+    const g = this._dialog;
+    if (!g) return nothing;
+    const upd = (k) => (e) => { this._dialog = { ...this._dialog, [k]: e.detail ? e.detail.value : e.target.value }; };
+    let content, confirm = "Speichern", danger = false;
+    if (g.kind === "confirm") {
+      content = html`<p>${g.text}</p>`;
+      confirm = g.confirmText;
+      danger = true;
+    } else if (g.kind === "name") {
+      content = html`<ha-selector .hass=${this.hass} label="Name" .selector=${{ text: {} }} .value=${g.value}
+        @value-changed=${upd("value")} @keydown=${(e) => e.key === "Enter" && this._submitDialog()}></ha-selector>
+        ${g.mode === "daytype" ? html`<p class="secondary">Ein neues Profil startet in jedem Raum als Kopie des heutigen Heizplans.</p>` : nothing}`;
+      confirm = g.mode === "rename" ? "Speichern" : "Hinzufügen";
+    } else if (g.kind === "period") {
+      content = html`
+        <p class="secondary">Während des Zeitraums gilt das gewählte Profil in allen Räumen, danach wieder der normale Plan.</p>
+        ${this._select("Profil", g.day_type, this._draft.day_types.map((t) => ({ value: t.id, label: t.name })), (v) => { if (v) this._dialog = { ...this._dialog, day_type: v }; })}
+        ${this._dateTime("Von", "start", g.start)}
+        ${this._dateTime("Bis", "end", g.end)}`;
+    } else if (g.kind === "copy") {
+      content = html`${this._select("Quelle", g.value, g.options, (v) => { this._dialog = { ...this._dialog, value: v }; })}
+        <p class="secondary">Der bisherige Plan wird ersetzt.</p>`;
+      confirm = "Übernehmen";
+    }
+    return html`<div class="scrim" @click=${() => this._closeDialog()}></div>
+      <dialog @keydown=${(e) => e.key === "Escape" && this._closeDialog()} @close=${() => this._closeDialog()} @cancel=${(e) => { e.preventDefault(); this._closeDialog(); }}>
+      <div class="dlg-head">
+        <h2>${g.title}</h2>
+        <ha-icon-button .path=${mdiClose} label="Schließen" @click=${() => this._closeDialog()}></ha-icon-button>
+      </div>
+      <div class="dlg-content">${content}</div>
+      <div class="dlg-actions">
+        <ha-button appearance="plain" @click=${() => this._closeDialog()}>Abbrechen</ha-button>
+        <ha-button appearance="filled" variant=${danger ? "danger" : "brand"} @click=${() => this._submitDialog()}>${confirm}</ha-button>
+      </div>
+    </dialog>`;
+  }
+
+  static styles = css`
+    :host { display: block; container-type: inline-size; }
+    .room-grid, .col { display: flex; flex-direction: column; gap: var(--hc-gap, 16px); }
+    /* Breite Ansicht: Regler und Thermostate links, Heizplan rechts */
+    @container (min-width: 820px) {
+      .room-grid { display: grid; grid-template-columns: minmax(300px, 380px) 1fr; align-items: start; }
+    }
+    ha-alert ha-button[slot="action"] { min-width: max-content; }
+    .stack { display: flex; flex-direction: column; gap: var(--hc-gap, 16px); }
+    .loading { display: flex; justify-content: center; padding: 48px 0; }
+    ha-card { overflow: hidden; }
+    ha-alert { display: block; }
+    .card-content { padding: 0 16px 16px; }
+    ha-card:not([header]) > .card-content:first-child { padding-top: 16px; }
+    .card-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 4px 8px 8px;
+      border-top: 1px solid var(--divider-color); }
+    .danger-actions { border-top: none; justify-content: flex-start; padding: 8px; }
+    .secondary { color: var(--secondary-text-color); font-size: var(--ha-font-size-s, 12px); line-height: 1.5; margin-top: 8px; }
+    .center { text-align: center; padding: 0 16px 16px; margin: 0; }
+    .section-title { font-size: var(--ha-font-size-l, 16px); font-weight: var(--ha-font-weight-medium, 500);
+      color: var(--primary-text-color); margin: 8px 4px -8px; }
+    .list-title { font-size: var(--ha-font-size-m, 14px); font-weight: var(--ha-font-weight-medium, 500); margin-top: 16px; }
+    ha-md-list { padding: 0; --md-list-container-color: transparent; }
+    ha-settings-row { padding: 0 16px; }
+    .form { display: flex; flex-direction: column; gap: 16px; }
+    .form > .secondary { margin-top: -8px; }
+
+    /* Kopfzeile auf Dashboards */
+    .own-header { display: flex; align-items: center; gap: 4px; min-height: 48px; margin-bottom: 8px; }
+    .own-title { flex: 1; font-size: var(--ha-font-size-xl, 20px); padding-left: 4px; }
+    .own-header.edit .own-title { color: var(--primary-color); }
+
+    /* Profil heute */
+    ha-control-select.profiles { --control-select-thickness: 48px; --control-select-border-radius: var(--ha-border-radius-lg, 12px);
+      --control-select-color: var(--primary-color); width: 100%; }
+
+    /* Raumkacheln im Stil der HA-Kachelkarte */
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--hc-gap, 16px); }
+    .tile { display: flex; align-items: center; gap: 12px; padding: 12px; cursor: pointer; min-width: 0; }
+    .tile:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
+    .tile-icon { position: relative; flex: none; width: 40px; height: 40px; border-radius: 50%;
+      display: flex; align-items: center; justify-content: center; color: var(--tile-color);
+      background: color-mix(in srgb, var(--tile-color) 20%, transparent); }
+    .tile-icon > ha-svg-icon { --mdc-icon-size: 24px; }
+    .badge { position: absolute; top: -4px; right: -4px; width: 18px; height: 18px; border-radius: 50%;
+      display: flex; align-items: center; justify-content: center; background: var(--badge-color);
+      color: var(--text-primary-color, #fff); }
+    .badge ha-svg-icon { --mdc-icon-size: 12px; }
+    .tile-info { min-width: 0; flex: 1; }
+    .tile-name { font-size: var(--ha-font-size-m, 14px); font-weight: var(--ha-font-weight-medium, 500); line-height: 20px;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .tile-state, .tile-sub { font-size: var(--ha-font-size-s, 12px); line-height: 16px; color: var(--primary-text-color);
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .tile-sub { color: var(--secondary-text-color); }
+    .tile.inactive .tile-state { color: var(--secondary-text-color); }
+
+    /* Wochenplan */
+    .week { display: flex; flex-direction: column; gap: 4px; }
+    .wk { display: grid; grid-template-columns: 1fr minmax(160px, 240px); align-items: center; gap: 8px; }
+    .wk.today span { font-weight: var(--ha-font-weight-bold, 600); }
+
+    /* Raumansicht: Thermostat */
+    .thermostat { padding: 16px 0 0; }
+    .dial { position: relative; width: 100%; max-width: 320px; margin: 0 auto; aspect-ratio: 1; }
+    .dial ha-control-circular-slider { width: 100%; height: 100%;
+      --control-circular-slider-color: var(--state-climate-heat-color, #ff8100);
+      --control-circular-slider-low-color: var(--state-climate-heat-color, #ff8100); }
+    .big { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      pointer-events: none; }
+    .big-label { font-size: var(--ha-font-size-l, 16px); color: var(--secondary-text-color); }
+    .big.manual .big-label { color: var(--primary-color); font-weight: var(--ha-font-weight-medium, 500); }
+    .big-number { font-size: 57px; line-height: 64px; font-weight: var(--ha-font-weight-normal, 400); }
+    .big-unit { font-size: 22px; vertical-align: top; margin-left: 2px; line-height: 40px; }
+    .big-current { display: flex; align-items: center; gap: 4px; font-size: var(--ha-font-size-m, 14px); color: var(--secondary-text-color); }
+    .big-current ha-svg-icon { --mdc-icon-size: 16px; display: none; }
+    .dial-buttons { display: flex; justify-content: center; gap: 24px; margin: -32px 0 16px; position: relative; }
+    .dial-buttons ha-outlined-icon-button { --md-outlined-icon-button-container-width: 48px; --md-outlined-icon-button-container-height: 48px; }
+
+    /* Heizplan */
+    .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .timeline { position: relative; display: flex; height: 32px; border-radius: var(--ha-border-radius-md, 8px); overflow: hidden; margin-top: 16px; }
+    .seg { display: flex; align-items: center; justify-content: center; color: #fff; font-size: var(--ha-font-size-s, 12px);
+      text-shadow: 0 0 2px rgba(0, 0, 0, .4); overflow: hidden; white-space: nowrap; }
+    .marker { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--primary-text-color); }
+    .ticks { display: flex; justify-content: space-between; font-size: var(--ha-font-size-xs, 10px); color: var(--secondary-text-color); margin: 2px 0 8px; }
+    .points { display: flex; flex-direction: column; gap: 8px; }
+    .pt { display: flex; align-items: center; gap: 8px; }
+    .pt-time { flex: 0 1 190px; min-width: 0; }
+    .pt-temp { display: flex; align-items: center; border: 1px solid var(--outline-color, var(--divider-color)); border-radius: 24px; }
+    .pt-temp span { min-width: 4.2em; text-align: center; font-weight: var(--ha-font-weight-medium, 500);
+      border-bottom: 3px solid var(--pt-color); line-height: 24px; }
+    .pt-del { width: 48px; flex: none; }
+
+    /* Dialog im Stil der HA-Dialoge */
+    dialog { border: none; padding: 0; width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 64px);
+      border-radius: var(--ha-dialog-border-radius, 28px); background: var(--ha-dialog-surface-background, var(--card-background-color, #fff));
+      color: var(--primary-text-color); box-shadow: var(--dialog-box-shadow, 0 8px 24px rgba(0, 0, 0, .3)); overflow: visible; }
+    dialog[open] { position: fixed; inset: 0; margin: auto; height: fit-content; z-index: 6; outline: none; }
+    .scrim { position: fixed; inset: 0; z-index: 5; background: var(--mdc-dialog-scrim-color, rgba(0, 0, 0, .32)); }
+    .dt { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .dlg-head { display: flex; align-items: center; gap: 8px; padding: 12px 12px 0 24px; }
+    .dlg-head h2 { flex: 1; margin: 0; font-size: var(--ha-font-size-2xl, 24px); font-weight: var(--ha-font-weight-normal, 400); line-height: 32px; }
+    .dlg-content { padding: 8px 24px 8px; display: flex; flex-direction: column; gap: 16px; }
+    .dlg-content p { margin: 0; }
+    .dlg-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 16px 24px 24px; }
+
+    @media (max-width: 600px) {
+      .grid { grid-template-columns: 1fr 1fr; gap: 8px; }
+      .tile { flex-direction: column; align-items: flex-start; gap: 8px; }
+      .tile-info { width: 100%; }
+      .row2 { grid-template-columns: 1fr; }
+      .wk { grid-template-columns: 1fr 1.4fr; }
+      dialog[open] { width: 100vw; max-width: 100vw; max-height: 100vh; margin: auto 0 0; border-radius: var(--ha-dialog-border-radius, 28px) var(--ha-dialog-border-radius, 28px) 0 0; }
+    }
+  `;
 }
 
-const STYLE = `
-:host { display:block; }
-ha-card { padding: 12px 16px 16px; }
-.head { display:flex; align-items:center; gap:8px; }
-.title { font-size: 1.25em; font-weight: 500; flex: 1; }
-.save { font-size: .8em; color: var(--secondary-text-color); }
-.save.ok { color: var(--success-color, #43a047); }
-.save.err { color: var(--error-color, #db4437); }
-section { margin-top: 16px; }
-h3 { margin: 0 0 8px; font-size: .85em; font-weight: 500; color: var(--secondary-text-color); text-transform: uppercase; letter-spacing: .05em; }
-h4 { margin: 14px 0 6px; font-weight: 500; }
-.msg { padding: 8px 0; color: var(--secondary-text-color); }
-.msg.warn { color: var(--error-color, #db4437); }
-.banner { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 12px; border-radius:8px; background: color-mix(in srgb, var(--primary-color) 14%, transparent); }
-.periods { list-style:none; margin:8px 0 0; padding:0; }
-.periods li { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:4px 0; font-size:.9em; }
-.hint { font-size: .85em; color: var(--secondary-text-color); margin-top: 6px; line-height: 1.4; }
-a { color: var(--primary-color); }
-button { font: inherit; color: inherit; cursor: pointer; }
-.unit { font-size: .45em; font-weight: 400; margin-left: 2px; vertical-align: super; color: var(--secondary-text-color); }
-
-/* Profilwahl */
-.segmented { display:flex; flex-wrap:wrap; gap:6px; }
-.seg-btn { border: 1px solid var(--divider-color); background: none; border-radius: 20px; padding: 8px 16px; font-weight: 500; }
-.seg-btn.on { background: var(--primary-color); color: var(--text-primary-color, #fff); border-color: var(--primary-color); }
-
-/* Raumkacheln */
-.grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
-.tile { display:flex; flex-direction:column; gap: 8px; text-align:left; padding: 12px 14px; border-radius: 12px;
-  border: 1px solid var(--divider-color); border-top: 4px solid var(--accent);
-  background: var(--secondary-background-color, rgba(127,127,127,.06)); min-width:0; transition: transform .1s; }
-.tile:hover { transform: translateY(-1px); }
-.tile.dim { opacity: .6; }
-.tile-top { display:flex; align-items:center; gap: 6px; min-width:0; }
-.tile-name { font-weight: 600; flex: 1; overflow:hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tile-temps { display:flex; align-items:flex-end; justify-content: space-between; gap: 8px; }
-.ist, .soll { display:flex; flex-direction:column; }
-.ist small, .soll small { font-size: .75em; color: var(--secondary-text-color); }
-.ist .big { font-size: 2em; font-weight: 400; line-height: 1; }
-.ist > div { white-space: nowrap; }
-.soll { align-items:flex-end; }
-.pill { font-weight: 600; padding: 3px 10px; border-radius: 14px; border: 2px solid var(--accent); white-space: nowrap; }
-.soll.manual .pill { border-style: dashed; }
-.tile-sub { font-size: .78em; color: var(--secondary-text-color); }
-.flame { width: 18px; height: 18px; color: #e8590c; flex: none; vertical-align: middle; }
-.warn-dot { width: 18px; height: 18px; border-radius: 50%; background: var(--error-color, #db4437); color:#fff; font-size: .75em; font-weight: 700; display:flex; align-items:center; justify-content:center; }
-
-/* Raumansicht */
-.room-head { display:flex; align-items:center; gap: 6px; }
-.back { background:none; border:none; font-size: 1.8em; line-height: 1; width: 40px; height: 40px; border-radius: 50%; }
-.back:hover { background: var(--secondary-background-color, rgba(127,127,127,.1)); }
-.room-title { font-size: 1.3em; font-weight: 500; }
-.control { display:flex; align-items:center; justify-content: space-around; gap: 16px; flex-wrap: wrap;
-  padding: 16px; border-radius: 14px; border: 1px solid var(--divider-color); border-top: 4px solid var(--accent); }
-.ctl-ist, .ctl-soll { display:flex; flex-direction:column; align-items:center; gap: 6px; }
-.ctl-ist small, .ctl-soll small { color: var(--secondary-text-color); font-size: .8em; text-transform: uppercase; letter-spacing: .05em; }
-.huge { font-size: 3em; line-height: 1; }
-.heating { display:flex; align-items:center; gap: 4px; font-size: .85em; color: #e8590c; }
-.dial { display:flex; align-items:center; gap: 6px; }
-.dial button { width: 52px; height: 52px; border-radius: 50%; border: 1px solid var(--divider-color); background: none; font-size: 1.6em; }
-.dial button:active { background: var(--secondary-background-color, rgba(127,127,127,.15)); }
-.dial-val { font-size: 2.4em; font-weight: 500; min-width: 3.2em; text-align:center; border-bottom: 3px solid var(--accent); }
-.ctl-soll.manual .dial-val { border-bottom-style: dashed; }
-.status { text-align:center; }
-.trvs { margin-top: 10px; display:flex; flex-direction:column; gap: 2px; }
-.trv { display:flex; justify-content: space-between; gap: 8px; font-size: .85em; color: var(--secondary-text-color); padding: 2px 0; }
-.trv.bad { color: var(--error-color, #db4437); }
-.trv-state { display:flex; align-items:center; gap: 4px; white-space: nowrap; }
-.trv .flame { width: 14px; height: 14px; }
-
-/* Heizplan */
-.tabs { display:flex; gap:6px; overflow-x:auto; padding-bottom:6px; }
-.tab { border: 1px solid var(--divider-color); background: none; border-radius: 18px; white-space: nowrap; font-size: .85em; padding: 5px 12px; }
-.tab.linked { border-style: dashed; }
-.sameas { display:flex; align-items:center; gap: 8px; font-size: .85em; color: var(--secondary-text-color); margin: 2px 0 6px; }
-.tab.on { background: var(--primary-color); color: var(--text-primary-color, #fff); border-color: var(--primary-color); }
-.timeline { position:relative; display:flex; height: 30px; border-radius: 6px; overflow:hidden; margin-top: 4px; }
-.seg { display:flex; align-items:center; justify-content:center; color:#fff; font-size:.75em; text-shadow: 0 0 2px rgba(0,0,0,.4); overflow:hidden; white-space:nowrap; }
-.marker { position:absolute; top:0; bottom:0; width:2px; background: var(--primary-text-color); }
-.ticks { display:flex; justify-content:space-between; font-size:.7em; color: var(--secondary-text-color); margin: 2px 0 6px; }
-.pt { display:flex; align-items:center; gap: 10px; padding: 3px 0; }
-.time { width: 7.5em; font: inherit; padding: 6px; border:1px solid var(--divider-color); border-radius: 6px; background: var(--card-background-color); color: var(--primary-text-color); box-sizing: border-box; }
-.time.fixed { border-color: transparent; }
-.setp { display:flex; align-items:center; border:1px solid var(--divider-color); border-radius: 20px; }
-.setp button { background:none; border:none; width: 36px; height: 36px; font-size: 1.2em; }
-.setp span { min-width: 3.4em; text-align:center; font-weight: 500; }
-.tval { border-bottom: 3px solid; }
-.del { background:none; border:none; color: var(--secondary-text-color); width: 36px; height: 36px; }
-.del-ph { width: 36px; }
-.actions { display:flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
-.btn { border:1px solid var(--primary-color); color: var(--primary-color); background:none; border-radius: 6px; padding: 6px 12px; }
-.btn.small { padding: 4px 10px; font-size: .9em; }
-.btn.danger { border-color: var(--error-color, #db4437); color: var(--error-color, #db4437); margin-top: 8px; }
-select, input[type=text] { font: inherit; padding: 6px; border:1px solid var(--divider-color); border-radius: 6px; background: var(--card-background-color); color: var(--primary-text-color); max-width: 100%; box-sizing: border-box; }
-
-/* Wochenplan und Einstellungen */
-.week { display:grid; gap: 4px; max-width: 440px; }
-.wk { display:flex; align-items:center; justify-content: space-between; gap: 8px; }
-.wk.today span { font-weight: 600; }
-.wk select { min-width: 9em; }
-.sect-toggle { background:none; border:none; padding: 6px 0; font-weight: 500; color: var(--secondary-text-color); }
-.srow { display:flex; align-items:center; justify-content: space-between; gap: 8px; padding: 4px 0; }
-.srow input[type=text] { flex: 1; }
-.srow small { display:block; color: var(--secondary-text-color); font-size: .8em; }
-.rform { border-left: 3px solid var(--primary-color); padding: 4px 0 8px 10px; margin-bottom: 6px; }
-.field { display:flex; flex-direction:column; gap: 4px; margin: 8px 0; }
-.field > span { font-size: .85em; color: var(--secondary-text-color); }
-.checks { display:flex; flex-direction:column; gap: 2px; }
-.check { display:flex; align-items:center; gap: 6px; font-size: .95em; }
-.switch { display:flex; align-items:center; gap: 4px; font-size: .85em; }
-@media (max-width: 480px) {
-  .grid { grid-template-columns: 1fr 1fr; gap: 8px; }
-  .tile { padding: 10px; }
-  .ist .big { font-size: 1.7em; }
-  .pill { padding: 2px 7px; }
+// HA kann eine Polyfill für die Element-Registry erst nach dem Laden dieser Datei installieren.
+// Dann wäre ein zu früh registriertes Element für HA unsichtbar („Custom element doesn't exist“).
+// Deshalb erst registrieren, wenn die HA-Oberfläche selbst registriert ist (höchstens 10 s warten).
+if (!customElements.get("home-assistant") && document.querySelector("home-assistant")) {
+  await Promise.race([customElements.whenDefined("home-assistant"), new Promise((r) => setTimeout(r, 10000))]);
 }
-`;
-
-if (!customElements.get("heating-control-card")) {
-  customElements.define("heating-control-card", HeatingControlCard);
+if (!window.customElements.get("heating-control-card")) {
+  window.customElements.define("heating-control-card", HeatingControlCard);
   window.customCards = window.customCards || [];
   window.customCards.push({
     type: "heating-control-card",
