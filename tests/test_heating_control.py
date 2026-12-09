@@ -227,6 +227,128 @@ async def test_wall_thermostat_manual_until_next_block(hass, freezer, fake):
     assert hass.states.get("sensor.heating_control_wohnzimmer_sollwert").attributes["manuell"] is None
 
 
+def turn(hass, entity_id, temp, state=None):
+    """Simuliert eine Drehung am Thermostat (Zigbee-Meldung des Sollwerts)."""
+    current = hass.states.get(entity_id)
+    hass.states.async_set(
+        entity_id, state or current.state, {**current.attributes, "temperature": temp}
+    )
+
+
+TWO_TRVS = ["climate.wz_links", "climate.wz_rechts"]
+
+
+async def test_turn_one_trv_syncs_others_until_next_block(hass, freezer, fake):
+    for entity_id in TWO_TRVS:
+        fake.add_climate(entity_id)
+    await setup(hass, freezer, [room(climate_entities=TWO_TRVS)])
+    assert [hass.states.get(e).attributes["temperature"] for e in TWO_TRVS] == [17.0, 17.0]
+    fake.clear()
+
+    await tick(hass, freezer, "2026-12-07 05:40:00+01:00")
+    turn(hass, "climate.wz_links", 22.0)
+    await hass.async_block_till_done()
+    # Sofort als manuell erkannt, übertragen wird erst, wenn der Knopf ruht
+    sensor = hass.states.get("sensor.heating_control_wohnzimmer_sollwert")
+    assert sensor.attributes["manuell"] == 22.0
+    assert fake.temps("climate.wz_rechts") == []
+
+    await tick(hass, freezer, "2026-12-07 05:40:05+01:00")
+    assert hass.states.get("climate.wz_rechts").attributes["temperature"] == 22.0
+    # Das Thermostat, an dem gedreht wurde, bekommt keinen Befehl
+    assert fake.temps("climate.wz_links") == []
+    assert fake.temps("climate.wz_rechts") == [22.0]
+
+    # Keine Rückkopplung: das Echo von rechts löst nichts weiter aus
+    await tick(hass, freezer, "2026-12-07 05:45:00+01:00")
+    await tick(hass, freezer, "2026-12-07 05:50:00+01:00")
+    assert fake.temps("climate.wz_links") == []
+    assert fake.temps("climate.wz_rechts") == [22.0]
+
+    # Nächster Planpunkt (06:00 Büro 20 °C) übernimmt wieder für beide
+    await tick(hass, freezer, "2026-12-07 06:00:00+01:00")
+    assert [hass.states.get(e).attributes["temperature"] for e in TWO_TRVS] == [20.0, 20.0]
+    sensor = hass.states.get("sensor.heating_control_wohnzimmer_sollwert")
+    assert sensor.attributes["manuell"] is None
+
+
+async def test_trv_sync_ignores_late_echo_and_debounces(hass, freezer, fake):
+    for entity_id in TWO_TRVS:
+        fake.add_climate(entity_id)
+    await setup(hass, freezer, [room(climate_entities=TWO_TRVS)])
+    fake.clear()
+
+    # Mehrere Rasterschritte am Knopf: nur der letzte Wert wird übertragen
+    turn(hass, "climate.wz_links", 17.5)
+    await hass.async_block_till_done()
+    turn(hass, "climate.wz_links", 18.0)
+    await hass.async_block_till_done()
+    await tick(hass, freezer, "2026-12-07 05:30:05+01:00")
+    assert fake.temps("climate.wz_rechts") == [18.0]
+
+    # Erneut drehen; der Befehl an rechts geht zunächst verloren
+    fake.drop_next = 1
+    turn(hass, "climate.wz_links", 21.0)
+    await hass.async_block_till_done()
+    await tick(hass, freezer, "2026-12-07 05:30:10+01:00")
+    turn(hass, "climate.wz_links", 22.0)
+    await hass.async_block_till_done()
+    # Verspätete Meldung des älteren Befehls (21 °C) von rechts ist ein Echo,
+    # keine Drehung – sie darf den neuen Wert nicht zurückdrehen
+    turn(hass, "climate.wz_rechts", 21.0)
+    await hass.async_block_till_done()
+    await tick(hass, freezer, "2026-12-07 05:30:15+01:00")
+    assert [hass.states.get(e).attributes["temperature"] for e in TWO_TRVS] == [22.0, 22.0]
+    assert fake.temps("climate.wz_links") == []
+    sensor = hass.states.get("sensor.heating_control_wohnzimmer_sollwert")
+    assert sensor.attributes["manuell"] == 22.0
+
+    # Danach am anderen Thermostat drehen funktioniert genauso
+    turn(hass, "climate.wz_rechts", 19.5)
+    await hass.async_block_till_done()
+    await tick(hass, freezer, "2026-12-07 05:30:20+01:00")
+    assert hass.states.get("climate.wz_links").attributes["temperature"] == 19.5
+
+
+async def test_trv_plan_change_and_reconnect_are_not_manual(hass, freezer, fake):
+    for entity_id in TWO_TRVS:
+        fake.add_climate(entity_id)
+    await setup(hass, freezer, [room(climate_entities=TWO_TRVS)])
+    await tick(hass, freezer, "2026-12-07 06:00:00+01:00")
+    fake.clear()
+    await tick(hass, freezer, "2026-12-07 06:00:10+01:00")
+    assert fake.calls == []
+    sensor = hass.states.get("sensor.heating_control_wohnzimmer_sollwert")
+    assert sensor.attributes["manuell"] is None
+
+    # Gerät war offline und meldet sich mit altem Wert zurück: keine Drehung
+    turn(hass, "climate.wz_links", 15.0, state="unavailable")
+    await hass.async_block_till_done()
+    turn(hass, "climate.wz_links", 15.0, state="heat")
+    await hass.async_block_till_done()
+    await tick(hass, freezer, "2026-12-07 06:00:20+01:00")
+    assert fake.temps("climate.wz_rechts") == []
+    # Ausgeschaltetes Thermostat wird nicht übertragen
+    turn(hass, "climate.wz_rechts", 25.0, state="off")
+    await hass.async_block_till_done()
+    await tick(hass, freezer, "2026-12-07 06:00:30+01:00")
+    assert fake.temps("climate.wz_links") == []
+
+
+async def test_trv_sync_cancelled_by_new_block(hass, freezer, fake):
+    for entity_id in TWO_TRVS:
+        fake.add_climate(entity_id)
+    await setup(hass, freezer, [room(climate_entities=TWO_TRVS)])
+    await tick(hass, freezer, "2026-12-07 05:59:58+01:00")
+    turn(hass, "climate.wz_links", 23.0)
+    await hass.async_block_till_done()
+    await tick(hass, freezer, "2026-12-07 06:00:00+01:00")
+    await tick(hass, freezer, "2026-12-07 06:00:05+01:00")
+    # Der neue Planblock gewinnt, die wartende Übertragung entfällt
+    assert [hass.states.get(e).attributes["temperature"] for e in TWO_TRVS] == [20.0, 20.0]
+    assert 23.0 not in fake.temps("climate.wz_rechts")
+
+
 async def test_external_sensor_pushed_to_trvzb(hass, freezer, fake, trvzb_device):
     climate_id, number_id, select_id = trvzb_device
     fake.add_climate(climate_id)

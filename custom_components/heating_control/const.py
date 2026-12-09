@@ -28,6 +28,14 @@ EXTERNAL_TEMP_REFRESH_MIN = 30
 # unseres eigenen Befehls und nicht als manuelle Änderung
 WALL_ECHO_WINDOW_S = 120
 
+# Am Heizkörperthermostat gedrehter Sollwert: so lange warten, bis der Knopf ruht,
+# dann den Wert an die übrigen Thermostate des Raums senden
+TRV_SYNC_DELAY_S = 3
+
+# Innerhalb dieser Zeit gilt eine Sollwert-Meldung eines TRV, die einem von uns
+# gesendeten Wert entspricht, als Echo (keine manuelle Änderung)
+TRV_ECHO_WINDOW_S = 300
+
 WEEKDAY_LABELS = {
     "mon": "Montag",
     "tue": "Dienstag",

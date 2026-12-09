@@ -19,7 +19,9 @@ Repo: https://github.com/JonSche/ha-heating-control, Domain `heating_control`, K
 
 ## Verhaltensregeln (bewusst so entschieden)
 
-- Manuelle Änderung (Karte oder Wandthermostat) gilt bis zum **nächsten Planblock**
+- Manuelle Änderung (Karte, Wandthermostat oder Drehen am TRV) gilt bis zum **nächsten Planblock**
+- Drehen an einem TRV → nach `TRV_SYNC_DELAY_S` (3 s Ruhe) auf alle anderen TRVs (und Wandthermostat) des Raums übertragen; das gedrehte TRV selbst bekommt keinen Befehl. Echo-Erkennung über `_trv_sent` (gesendete Werte je TRV, werden beim Echo verbraucht, Fenster `TRV_ECHO_WINDOW_S`). Meldungen nach `unavailable` oder bei `off` zählen nicht als Drehung
+- Andere Zeitplaner (Smart Heating Schedule, Nimbus) dürfen dieselben TRVs nicht steuern, sonst gelten deren Planwechsel als manuelle Drehung
 - Thermostat auf `off` wird nicht angefasst; `auto` wird auf `heat` gestellt
 - Nachsenden nur, wenn der Wert noch auf dem alten Stand steht (manuelle Änderungen am TRV werden nicht überschrieben)
 - Feiertag (Workday-Sensor aus) ersetzt den Tagestyp nur Mo–Fr

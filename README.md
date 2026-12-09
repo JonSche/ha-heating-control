@@ -9,7 +9,8 @@ Heizpläne pro Raum mit **Tagestypen** für Home Assistant. Ein Montag im Homeof
 - **Heute umschalten**: z. B. spontanes Homeoffice; ab dem nächsten Tag gilt wieder der Wochenplan
 - **Feiertage**: mit der Integration *Workday* gelten Feiertage (Mo–Fr) automatisch als „Wochenende“
 - **Zeitplan pro Raum und Tagestyp** mit Zeitleiste, bis zu 24 Schaltpunkte am Tag
-- **Manuell ändern** (Karte oder Wandthermostat): gilt bis zum nächsten Zeitblock, danach übernimmt wieder der Plan
+- **Manuell ändern** (Karte, Wandthermostat oder Drehen am Heizkörperthermostat): gilt bis zum nächsten Zeitblock, danach übernimmt wieder der Plan
+- **Mehrere Heizkörperthermostate pro Raum**: Wird an einem Thermostat der Sollwert gedreht, übernimmt Heating Control den Wert nach ein paar Sekunden für alle anderen Thermostate des Raums (gilt bis zum nächsten Zeitblock). Eigene Befehle werden als Echo erkannt, es entsteht keine Rückkopplung
 - **Wandthermostat** pro Raum: Planwerte werden aufs Wandthermostat gespiegelt, am Wandthermostat gedrehte Sollwerte gehen an die Heizkörperthermostate
 - **Externer Raumsensor** für SONOFF TRVZB: die Raumtemperatur wird an das Thermostat übertragen (bei Änderung, spätestens alle 30 Minuten)
 - **Zuverlässig mit Zigbee**: verlorene Befehle werden bis zu dreimal nachgesendet, ohne manuelle Änderungen am Thermostat zu überschreiben
