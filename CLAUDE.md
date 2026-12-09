@@ -25,6 +25,7 @@ Repo: https://github.com/JonSche/ha-heating-control, Domain `heating_control`, K
 - Thermostat auf `off` wird nicht angefasst; `auto` wird auf `heat` gestellt
 - Nachsenden nur, wenn der Wert noch auf dem alten Stand steht (manuelle Änderungen am TRV werden nicht überschrieben)
 - Feiertag (Workday-Sensor aus) ersetzt den Tagestyp nur Mo–Fr
+- „wie Profil X“: Raum-Feld `same_as` (Profil → Profil), aufgelöst über `model.room_schedule`. Der eigene Plan des Profils bleibt gespeichert; Verweise auf gelöschte Profile fallen still weg, Kreise werden abgelehnt
 - Räume hinzufügen/entfernen oder Tagestypen ändern → Config-Entry wird neu geladen
 
 ## Entwickeln und testen

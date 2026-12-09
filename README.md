@@ -9,6 +9,7 @@ Heizpläne pro Raum mit **Tagestypen** für Home Assistant. Ein Montag im Homeof
 - **Heute umschalten**: z. B. spontanes Homeoffice; ab dem nächsten Tag gilt wieder der Wochenplan
 - **Feiertage**: mit der Integration *Workday* gelten Feiertage (Mo–Fr) automatisch als „Wochenende“
 - **Zeitplan pro Raum und Tagestyp** mit Zeitleiste, bis zu 24 Schaltpunkte am Tag
+- **„wie Profil X“**: Ein Raum kann für ein Profil den Plan eines anderen Profils nutzen, z. B. am Homeoffice-Tag den Büro-Plan. Einstellbar in der Raumansicht unter „Heizplan“; so musst du nur die Räume anpassen, die sich unterscheiden.
 - **Manuell ändern** (Karte, Wandthermostat oder Drehen am Heizkörperthermostat): gilt bis zum nächsten Zeitblock, danach übernimmt wieder der Plan
 - **Mehrere Heizkörperthermostate pro Raum**: Wird an einem Thermostat der Sollwert gedreht, übernimmt Heating Control den Wert nach ein paar Sekunden für alle anderen Thermostate des Raums (gilt bis zum nächsten Zeitblock). Eigene Befehle werden als Echo erkannt, es entsteht keine Rückkopplung
 - **Wandthermostat** pro Raum: Planwerte werden aufs Wandthermostat gespiegelt, am Wandthermostat gedrehte Sollwerte gehen an die Heizkörperthermostate

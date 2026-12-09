@@ -208,6 +208,13 @@ class HeatingControlCard extends HTMLElement {
   // ------------------------------------------------------------ Hilfen
 
   _dtName(id) { return (this._draft.day_types.find((d) => d.id === id) || { name: id }).name; }
+  // Profil, dessen Plan der Raum für `id` nutzt („wie Profil X“, Ketten aufgelöst)
+  _src(room, id) {
+    const map = room.same_as || {};
+    const seen = new Set([id]);
+    while (map[id] && !seen.has(map[id])) { id = map[id]; seen.add(id); }
+    return id;
+  }
   _state(id) { return id && this._hass ? this._hass.states[id] : undefined; }
   _friendly(id) { const s = this._state(id); return (s && s.attributes.friendly_name) || id; }
   _room(id) { return this._draft && this._draft.rooms.find((r) => r.id === id); }
@@ -361,16 +368,18 @@ class HeatingControlCard extends HTMLElement {
     const target = this._target(room);
     const manual = this._isManual(room);
     const hw = this._roomHw(room);
-    const profile = this._dtName(this._data.status.today);
+    const today = this._data.status.today;
+    const src = this._src(room, today);
+    const profile = `„${esc(this._dtName(today))}“` + (src !== today ? ` wie „${esc(this._dtName(src))}“` : "");
     let status;
     if (hw.none) status = "Noch kein Thermostat zugeordnet, siehe Raum-Einstellungen unten.";
     else if (hw.off) status = "Alle Thermostate stehen auf Aus und werden nicht angesteuert.";
     else if (!this._draft.enabled) status = "Heating Control ist pausiert.";
     else if (manual) {
-      status = `Manuell ${fmtT(target)} bis ${st.next_change || "Mitternacht"}, danach wieder laut Plan (${esc(profile)}).
+      status = `Manuell ${fmtT(target)} bis ${st.next_change || "Mitternacht"}, danach wieder laut Plan (${profile}).
         <a href="#" data-act="reset" data-room="${esc(room.id)}">Zurück zum Plan</a>`;
     } else {
-      status = `Laut Plan „${esc(profile)}“${st.next_change ? `, ab ${st.next_change} ${fmtT(st.next_temp)}` : " bis Mitternacht"}.`;
+      status = `Laut Plan ${profile}${st.next_change ? `, ab ${st.next_change} ${fmtT(st.next_temp)}` : " bis Mitternacht"}.`;
     }
 
     const trvs = room.climate_entities.map((id) => {
@@ -413,9 +422,23 @@ class HeatingControlCard extends HTMLElement {
   _renderEditor(room) {
     const st = this._data.status;
     const tab = this._tab[room.id] || st.today;
-    const points = room.schedules[tab] || [];
-    const tabs = this._draft.day_types.map((d) => `
-      <button class="tab ${d.id === tab ? "on" : ""}" data-act="tab" data-room="${esc(room.id)}" data-id="${esc(d.id)}">${esc(d.name)}${d.id === st.today ? " ·&nbsp;heute" : ""}</button>`).join("");
+    const src = this._src(room, tab);
+    const linked = src !== tab;
+    const points = room.schedules[src] || [];
+    const tabs = this._draft.day_types.map((d) => {
+      const s = this._src(room, d.id);
+      return `<button class="tab ${d.id === tab ? "on" : ""} ${s !== d.id ? "linked" : ""}" data-act="tab" data-room="${esc(room.id)}" data-id="${esc(d.id)}"
+        ${s !== d.id ? `title="wie ${esc(this._dtName(s))}"` : ""}>${esc(d.name)}${d.id === st.today ? " ·&nbsp;heute" : ""}</button>`;
+    }).join("");
+
+    // „wie Profil X“: nur Profile anbieten, die nicht (über Umwege) auf dieses Profil zeigen
+    const sameOpts = this._draft.day_types
+      .filter((d) => d.id !== tab && this._src(room, d.id) !== tab)
+      .map((d) => `<option value="${esc(d.id)}" ${room.same_as && room.same_as[tab] === d.id ? "selected" : ""}>wie ${esc(d.name)}</option>`).join("");
+    const sameAs = sameOpts ? `<label class="sameas">Heizplan
+        <select data-keep data-act="sameas" data-room="${esc(room.id)}">
+          <option value="" ${linked ? "" : "selected"}>eigener Plan</option>${sameOpts}
+        </select></label>` : "";
 
     // Zeitleiste
     const segs = points.map((p, i) => {
@@ -446,14 +469,16 @@ class HeatingControlCard extends HTMLElement {
     return `<section>
       <h3>Heizplan je Profil</h3>
       <div class="tabs">${tabs}</div>
+      ${sameAs}
       <div class="timeline">${segs}${marker}</div>
       <div class="ticks"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>
-      ${rows}
+      ${linked ? `<div class="hint">${esc(room.name)} nutzt an „${esc(this._dtName(tab))}“ den Plan von „${esc(this._dtName(src))}“. Änderungen daran gelten auch hier.
+        <a href="#" data-act="tab" data-room="${esc(room.id)}" data-id="${esc(src)}">Plan „${esc(this._dtName(src))}“ bearbeiten</a></div>` : `${rows}
       <div class="actions">
         <button class="btn" data-act="padd" data-room="${esc(room.id)}">+ Zeitpunkt</button>
         ${copyOpts ? `<select data-keep data-act="copy" data-room="${esc(room.id)}">
           <option value="">Übernehmen von …</option>${copyOpts}</select>` : ""}
-      </div>
+      </div>`}
     </section>`;
   }
 
@@ -574,7 +599,7 @@ class HeatingControlCard extends HTMLElement {
     const d = this._draft;
     const st = this._data && this._data.status;
     const tab = room ? (this._tab[room.id] || st.today) : null;
-    const pts = room ? room.schedules[tab] : null;
+    const pts = room ? room.schedules[this._src(room, tab)] : null;
 
     switch (a) {
       case "enabled":
@@ -621,10 +646,17 @@ class HeatingControlCard extends HTMLElement {
       case "copy": {
         const v = el.value;
         if (!v) return;
-        const src = v.startsWith("t:") ? room.schedules[v.slice(2)] : this._room(v.slice(2)).schedules[tab];
+        let src;
+        if (v.startsWith("t:")) src = room.schedules[this._src(room, v.slice(2))];
+        else { const other = this._room(v.slice(2)); src = other.schedules[this._src(other, tab)]; }
         if (src) room.schedules[tab] = clone(src);
         this._changed(); return;
       }
+      case "sameas":
+        room.same_as = { ...(room.same_as || {}) };
+        if (el.value) room.same_as[tab] = el.value;
+        else delete room.same_as[tab];
+        this._changed(); return;
       case "week":
         d.week[el.dataset.day] = el.value; this._changed(); return;
       case "settings":
@@ -661,7 +693,7 @@ class HeatingControlCard extends HTMLElement {
         const name = input.value.trim();
         if (!name) return;
         const id = slug(name, new Set(d.rooms.map((r) => r.id)));
-        d.rooms.push({ id, name, climate_entities: [], temp_sensor: null, wall_thermostat: null, external_sensor: false, schedules: {} });
+        d.rooms.push({ id, name, climate_entities: [], temp_sensor: null, wall_thermostat: null, external_sensor: false, schedules: {}, same_as: {} });
         this._changed();
         this._openRoom(id, true); return;
       }
@@ -675,7 +707,11 @@ class HeatingControlCard extends HTMLElement {
         for (const w of WEEKDAYS) if (d.week[w] === gone.id) d.week[w] = fallback;
         if (d.holiday_day_type === gone.id) d.holiday_day_type = fallback;
         if (d.override && d.override.day_type === gone.id) d.override = null;
-        for (const r of d.rooms) delete r.schedules[gone.id];
+        for (const r of d.rooms) {
+          delete r.schedules[gone.id];
+          // „wie Profil“ auf das gelöschte Profil endet, der Raum nutzt wieder den eigenen Plan
+          for (const [k, v] of Object.entries(r.same_as || {})) if (k === gone.id || v === gone.id) delete r.same_as[k];
+        }
         for (const k of Object.keys(this._tab)) if (this._tab[k] === gone.id) delete this._tab[k];
         this._changed(); return;
       }
@@ -686,7 +722,7 @@ class HeatingControlCard extends HTMLElement {
         const id = slug(name, new Set(d.day_types.map((t) => t.id)));
         d.day_types.push({ id, name });
         // Neues Profil startet als Kopie des heutigen Plans
-        for (const r of d.rooms) r.schedules[id] = clone(r.schedules[st.today] || [{ time: "00:00", temp: 18 }]);
+        for (const r of d.rooms) r.schedules[id] = clone(r.schedules[this._src(r, st.today)] || [{ time: "00:00", temp: 18 }]);
         this._changed(); return;
       }
       case "workday":
@@ -768,6 +804,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 /* Heizplan */
 .tabs { display:flex; gap:6px; overflow-x:auto; padding-bottom:6px; }
 .tab { border: 1px solid var(--divider-color); background: none; border-radius: 18px; white-space: nowrap; font-size: .85em; padding: 5px 12px; }
+.tab.linked { border-style: dashed; }
+.sameas { display:flex; align-items:center; gap: 8px; font-size: .85em; color: var(--secondary-text-color); margin: 2px 0 6px; }
 .tab.on { background: var(--primary-color); color: var(--text-primary-color, #fff); border-color: var(--primary-color); }
 .timeline { position:relative; display:flex; height: 30px; border-radius: 6px; overflow:hidden; margin-top: 4px; }
 .seg { display:flex; align-items:center; justify-content:center; color:#fff; font-size:.75em; text-shadow: 0 0 2px rgba(0,0,0,.4); overflow:hidden; white-space:nowrap; }

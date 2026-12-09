@@ -134,6 +134,47 @@ def _check_points(raw: Any, where: str) -> list[dict[str, Any]]:
     return points
 
 
+def _check_same_as(raw: Any, id_set: set[str], name: str) -> dict[str, str]:
+    """Profil → Profil, dessen Plan der Raum stattdessen nutzt („wie Profil X“).
+
+    Verweise auf unbekannte (z. B. gelöschte) Profile und auf sich selbst fallen still weg,
+    damit das Löschen eines Profils nicht am Raum scheitert. Kreise sind ein Fehler.
+    """
+    if raw in (None, ""):
+        return {}
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{name}: ungültige Angabe „wie Profil“")
+    same_as = {
+        key: value
+        for key, value in raw.items()
+        if key in id_set and value in id_set and key != value
+    }
+    for start in same_as:
+        seen = {start}
+        current = same_as[start]
+        while current in same_as:
+            if current in seen:
+                raise ConfigError(f"{name}: „wie Profil“ verweist im Kreis")
+            seen.add(current)
+            current = same_as[current]
+    return same_as
+
+
+def schedule_source(room: dict[str, Any], day_type: str) -> str:
+    """Profil, dessen Plan der Raum für `day_type` tatsächlich nutzt."""
+    same_as = room.get("same_as") or {}
+    seen = {day_type}
+    while day_type in same_as and same_as[day_type] not in seen:
+        day_type = same_as[day_type]
+        seen.add(day_type)
+    return day_type
+
+
+def room_schedule(room: dict[str, Any], day_type: str) -> list[dict[str, Any]] | None:
+    """Schaltpunkte des Raums für ein Profil, mit „wie Profil X“ aufgelöst."""
+    return room["schedules"].get(schedule_source(room, day_type))
+
+
 def validate_config(raw: Any) -> dict[str, Any]:
     """Prüft und normalisiert eine Konfiguration. Wirft ConfigError."""
     if not isinstance(raw, dict):
@@ -224,6 +265,7 @@ def validate_config(raw: Any) -> dict[str, Any]:
                 )
             else:
                 schedules[day_type] = default_schedule(day_type)
+        same_as = _check_same_as(item.get("same_as"), set(ids), name)
         temp_sensor = item.get("temp_sensor") or None
         if temp_sensor is not None and (
             not isinstance(temp_sensor, str)
@@ -244,6 +286,7 @@ def validate_config(raw: Any) -> dict[str, Any]:
                 "wall_thermostat": wall,
                 "external_sensor": bool(item.get("external_sensor", temp_sensor is not None)),
                 "schedules": schedules,
+                "same_as": same_as,
             }
         )
 
