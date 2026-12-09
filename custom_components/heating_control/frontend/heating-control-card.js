@@ -495,7 +495,9 @@ class HeatingControlCard extends HTMLElement {
           <input type="text" value="${esc(t.name)}" maxlength="40" data-keep data-act="dtname" data-i="${i}">
           ${d.day_types.length > 1 ? `<button class="del" data-act="dtdel" data-i="${i}" aria-label="löschen">✕</button>` : ""}
         </div>`).join("");
-      const binaries = this._entities("binary_sensor");
+      // Nur Sensoren der Integration „Workday“ anbieten (plus den bisher gewählten).
+      const binaries = this._entities("binary_sensor").filter((id) =>
+        id === d.workday_entity || this._hass.entities?.[id]?.platform === "workday");
       const holidayOpts = `<option value="">– kein Feiertagssensor –</option>` + binaries.map((id) =>
         `<option value="${esc(id)}" ${id === d.workday_entity ? "selected" : ""}>${esc(this._friendly(id))}</option>`).join("");
       const holidayType = d.day_types.map((t) =>
@@ -511,6 +513,7 @@ class HeatingControlCard extends HTMLElement {
         <h4>Feiertage</h4>
         <label class="field"><span>Arbeitstag-Sensor (Integration „Workday“)</span>
           <select data-keep data-act="workday">${holidayOpts}</select></label>
+        ${binaries.length ? "" : `<div class="hint">Noch kein Workday-Sensor vorhanden. Unter Einstellungen → Geräte &amp; Dienste die Integration „Workday“ hinzufügen (Deutschland, Region z. B. Bayern oder Augsburg).</div>`}
         <label class="field"><span>An Feiertagen (Mo–Fr) gilt</span>
           <select data-keep data-act="holidaytype">${holidayType}</select></label>`;
     }
