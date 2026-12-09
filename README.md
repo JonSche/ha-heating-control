@@ -80,6 +80,8 @@ Falls die Karte nach dem Update nicht erscheint: Browser-Cache leeren bzw. App n
 ## Entwicklung
 
 ```bash
-pip install pytest-homeassistant-custom-component
+pip install -r requirements_test.txt
 pytest
 ```
+
+GitHub Actions führt die Tests bei jedem Pull Request und Push auf `main` aus.
