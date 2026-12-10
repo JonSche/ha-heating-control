@@ -25,6 +25,18 @@ class HeatingControlPanel extends LitElement {
     this._editing = false;
   }
 
+  connectedCallback() {
+    super.connectedCallback();
+    this._checkSafeArea();
+  }
+
+  // Hat HA den Seiten-Container schon um die Safe-Area gepolstert (Kern ohne handle_safe_area),
+  // keine eigene Polsterung, sonst ist die Kopfleiste am Handy doppelt so hoch
+  _checkSafeArea() {
+    const pad = this.parentElement?.style?.paddingTop || "";
+    this.toggleAttribute("ha-padded", pad.includes("safe-area"));
+  }
+
   firstUpdated() {
     this._card = this.renderRoot.querySelector("heating-control-card");
     // Raumansicht über #raum in der Adresse, damit die Zurück-Taste funktioniert;
@@ -72,12 +84,23 @@ class HeatingControlPanel extends LitElement {
   }
 
   static styles = css`
-    :host { display: block; min-height: 100vh; background: var(--primary-background-color); }
+    /* Safe-Area (Statusleiste, Home-Indikator) wie ha-top-app-bar-fixed: HA setzt die
+       Variablen --safe-area-inset-*, ältere Versionen nicht, dann env(). Die Seite ist bei HA
+       mit handle_safe_area angemeldet; polstert HA trotzdem selbst (ältere Kern-Version),
+       setzt _checkSafeArea() --hc-safe-* auf 0, damit nichts doppelt ist. */
+    :host {
+      display: block; min-height: 100vh; background: var(--primary-background-color);
+      --hc-safe-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+      --hc-safe-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+      --hc-safe-left: var(--safe-area-content-inset-left, var(--safe-area-inset-left, 0px));
+      --hc-safe-right: var(--safe-area-content-inset-right, var(--safe-area-inset-right, 0px));
+    }
+    :host([ha-padded]) { --hc-safe-top: 0px; --hc-safe-bottom: 0px; --hc-safe-left: 0px; --hc-safe-right: 0px; }
     /* Wie die Kopfleiste der HA-Seiten (ha-top-app-bar-fixed) */
     .toolbar {
       display: flex; align-items: center; gap: 4px; box-sizing: border-box;
-      height: var(--header-height, 56px); padding: 0 12px 0 4px;
-      padding-top: env(safe-area-inset-top); height: calc(var(--header-height, 56px) + env(safe-area-inset-top));
+      padding: var(--hc-safe-top) calc(12px + var(--hc-safe-right)) 0 calc(4px + var(--hc-safe-left));
+      height: calc(var(--header-height, 56px) + var(--hc-safe-top));
       background: var(--app-header-background-color, var(--primary-color));
       color: var(--app-header-text-color, var(--text-primary-color, #fff));
       border-bottom: var(--app-header-border-bottom, none);
@@ -94,9 +117,12 @@ class HeatingControlPanel extends LitElement {
       line-height: 28px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
     ha-menu-button + .main-title, ha-icon-button-arrow-prev + .main-title, ha-icon-button + .main-title { margin-left: 12px; }
-    .content { max-width: 1000px; margin: 0 auto; padding: 16px; box-sizing: border-box; }
+    .content {
+      max-width: 1000px; margin: 0 auto; box-sizing: border-box;
+      padding: 16px calc(16px + var(--hc-safe-right)) calc(16px + var(--hc-safe-bottom)) calc(16px + var(--hc-safe-left));
+    }
     @media (max-width: 600px) {
-      .content { padding: 8px; }
+      .content { padding: 8px calc(8px + var(--hc-safe-right)) calc(8px + var(--hc-safe-bottom)) calc(8px + var(--hc-safe-left)); }
       heating-control-card { --hc-gap: 8px; }
     }
   `;
