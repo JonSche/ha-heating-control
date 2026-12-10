@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import logging
 from datetime import datetime
 from pathlib import Path
@@ -156,6 +157,12 @@ async def _async_register_panel(hass: HomeAssistant) -> None:
         return
     try:
         version = await hass.async_add_executor_job(_frontend_version)
+        # Neuere HA-Versionen polstern die Seite selbst um die Safe-Area (Statusleiste am Handy).
+        # Die Kopfleiste soll aber wie bei HA-Dashboards bis ganz nach oben reichen, deshalb
+        # übernimmt die Seite das selbst – sonst wird der Abstand doppelt angewendet.
+        extra = {}
+        if "handle_safe_area" in inspect.signature(panel_custom.async_register_panel).parameters:
+            extra["handle_safe_area"] = True
         await panel_custom.async_register_panel(
             hass,
             frontend_url_path=PANEL_URL_PATH,
@@ -166,6 +173,7 @@ async def _async_register_panel(hass: HomeAssistant) -> None:
             embed_iframe=False,
             require_admin=False,
             config={},
+            **extra,
         )
     except Exception:  # noqa: BLE001 - die Steuerung läuft auch ohne Seitenleiste
         _LOGGER.exception("Heating Control-Seite konnte nicht registriert werden")
