@@ -1,6 +1,19 @@
 # Heating Control (ha-heating-control)
 
-Heizpläne pro Raum mit **Tagestypen** für Home Assistant. Ein Montag im Homeoffice heizt anders als ein Montag im Büro. Alles wird in einer Dashboard-Karte bedient.
+[![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/docs/faq/custom_repositories/)
+[![Tests](https://github.com/JonSche/ha-heating-control/actions/workflows/tests.yml/badge.svg)](https://github.com/JonSche/ha-heating-control/actions/workflows/tests.yml)
+[![Validate](https://github.com/JonSche/ha-heating-control/actions/workflows/validate.yml/badge.svg)](https://github.com/JonSche/ha-heating-control/actions/workflows/validate.yml)
+[![Lizenz: MIT](https://img.shields.io/badge/Lizenz-MIT-green.svg)](LICENSE)
+
+Heizpläne pro Raum mit **Profilen** (Tagestypen) für Home Assistant. Ein Montag im Homeoffice heizt anders als ein Montag im Büro. Alles wird auf einer eigenen Seite **Heizung** in der Seitenleiste bedient.
+
+> **English:** Heating Control is a Home Assistant custom integration for per-room heating schedules with day profiles (office, home office, weekend, away, custom). It adds a sidebar page with room tiles, a weekly profile plan, vacation periods, window handling and syncing of several radiator thermostats per room. The user interface is currently **German only**. Install it via HACS as a custom repository (see below).
+
+## Voraussetzungen
+
+- Home Assistant 2025.3 oder neuer (das Symbol der Integration erscheint ab 2026.3)
+- Heizkörperthermostate als `climate`-Entitäten, z. B. SONOFF TRVZB über ZHA. Die Zusatzfunktionen „externer Raumsensor“ und „Fenstererkennung im Thermostat“ sind auf SONOFF TRVZB zugeschnitten, der Heizplan selbst funktioniert mit jedem Thermostat
+- Oberfläche auf Deutsch
 
 ## Funktionen
 
@@ -20,7 +33,9 @@ Heizpläne pro Raum mit **Tagestypen** für Home Assistant. Ein Montag im Homeof
 
 ### Über HACS (empfohlen)
 
-1. HACS → ⋮ → **Benutzerdefinierte Repositories** → `https://github.com/JonSche/ha-heating-control`, Typ **Integration**
+[![In HACS öffnen](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=JonSche&repository=ha-heating-control&category=integration)
+
+1. HACS → ⋮ → **Benutzerdefinierte Repositories** → `https://github.com/JonSche/ha-heating-control`, Typ **Integration** (oder den Knopf oben nutzen)
 2. „Heating Control“ herunterladen, Home Assistant neu starten
 3. **Einstellungen → Geräte & Dienste → Integration hinzufügen → Heating Control**, danach ist die Seite **Heizung** in der Seitenleiste da
 
@@ -92,7 +107,7 @@ Falls die Karte nach dem Update nicht erscheint: Browser-Cache leeren bzw. App n
 - `heating_control.set_period` – Beginn, Ende und optional Profil (ohne Angabe „Abwesend“)
 - `heating_control.clear_period` – löscht den laufenden Zeitraum oder, mit Beginn, einen kommenden
 
-Zeiträume legst du auf der Seite **Heizung** unter „Profil heute“ → „Zeitraum planen“ an. Sie dürfen sich nicht überschneiden (höchstens 20) und verschwinden nach dem Ende von selbst.
+Zeiträume legst du auf der Seite **Heizung** in der Karte „Profile“ über das Menü ⋮ → „Zeitraum planen“ an. Sie dürfen sich nicht überschneiden (höchstens 20) und verschwinden nach dem Ende von selbst.
 
 ## Entwicklung
 
@@ -101,4 +116,14 @@ pip install -r requirements_test.txt
 pytest
 ```
 
-GitHub Actions führt die Tests bei jedem Pull Request und Push auf `main` aus.
+GitHub Actions führt bei jedem Pull Request und Push auf `main` die Tests aus und prüft das Repository mit **hassfest** und der **HACS-Action**.
+
+### Neue Version veröffentlichen
+
+1. `version` in `custom_components/heating_control/manifest.json` erhöhen (z. B. `0.2.0`) und auf `main` mergen
+2. Warten, bis „Tests“ und „Validate“ grün sind
+3. Auf GitHub ein **Release** (nicht nur ein Tag) mit dem Tag `v0.2.0` anlegen. HACS bietet Releases als Update an; ohne Release zeigt HACS nur den letzten Commit
+
+## Lizenz
+
+[MIT](LICENSE). Mitgeliefert in `frontend/heating-control-vendor.js` sind [Lit](https://lit.dev) (BSD-3-Clause, Google LLC) und Icon-Pfade aus [@mdi/js](https://pictogrammers.com/library/mdi/) (Apache-2.0, Pictogrammers), jeweils unter ihrer eigenen Lizenz. Das Symbol der Integration basiert auf dem MDI-Icon „radiator“.

@@ -1,6 +1,10 @@
 {
   "domain": "heating_control",
   "name": "Heating Control",
+  "after_dependencies": [
+    "frontend",
+    "panel_custom"
+  ],
   "codeowners": [
     "@JonSche"
   ],
@@ -12,12 +16,8 @@
   "documentation": "https://github.com/JonSche/ha-heating-control",
   "integration_type": "service",
   "iot_class": "calculated",
+  "issue_tracker": "https://github.com/JonSche/ha-heating-control/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.1.0",
-  "after_dependencies": [
-    "frontend",
-    "panel_custom"
-  ],
-  "issue_tracker": "https://github.com/JonSche/ha-heating-control/issues"
+  "version": "1.0.0"
 }
