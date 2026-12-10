@@ -455,7 +455,7 @@ class HeatingControlCard extends LitElement {
   }
 
   // Kompakte Übersicht: heutiges Profil und Wochenplan als Matrix (Profile × Wochentage).
-  // Bearbeitet wird über das Menü (⋮) bzw. per Tipp auf „Heute“ in Dialogen.
+  // Profil für heute per Umschalter (ein Tipp), Wochenplan und Zeiträume über das Menü (⋮).
   _renderWeekOverview() {
     const st = this._data.status;
     const period = st.period;
@@ -465,8 +465,11 @@ class HeatingControlCard extends LitElement {
     else if (st.override_active) reason = `Bis Mitternacht umgestellt (Plan: ${this._dtName(st.planned)})`;
     else if (st.holiday) reason = "Feiertag";
     else reason = "Laut Wochenplan";
+    const options = this._draft.day_types.map((d) => ({ value: d.id, label: d.name }));
+    // Bis 4 Profile: Umschalter mit einem Tipp direkt in der Karte, sonst über Dialog
+    const oneClick = !period && options.length <= 4 && !!customElements.get("ha-control-select");
     const menu = [
-      ...(period ? [] : [{ value: "today", label: "Profil für heute", icon: mdiCalendarToday }]),
+      ...(period || oneClick ? [] : [{ value: "today", label: "Profil für heute", icon: mdiCalendarToday }]),
       { value: "week", label: "Wochenplan bearbeiten", icon: mdiCalendarEdit },
       { value: "period", label: "Zeitraum planen", icon: mdiCalendarRange },
     ];
@@ -475,15 +478,17 @@ class HeatingControlCard extends LitElement {
         <h2>Profile</h2>
         ${this._menu(menu, (v) => (v === "today" ? this._openTodayDialog() : v === "week" ? this._openWeekDialog() : this._openPeriodDialog()))}
       </div>
-      <ha-md-list>
+      ${oneClick ? html`<div class="today-line"><b>Heute, ${WEEKDAY_LABELS[st.weekday]}</b> · ${reason}</div>` : html`<ha-md-list>
         <ha-md-list-item type=${period ? "text" : "button"} @click=${() => !period && this._openTodayDialog()}>
           <div slot="start" class="today-icon">${this._icon(period ? mdiAirplane : mdiCalendarToday)}</div>
           <span slot="overline">Heute, ${WEEKDAY_LABELS[st.weekday]}</span>
           <span slot="headline" class="today-name">${this._dtName(st.today)}</span>
           <span slot="supporting-text">${reason}</span>
         </ha-md-list-item>
-      </ha-md-list>
+      </ha-md-list>`}
       <div class="card-content">
+        ${oneClick ? html`<ha-control-select class="profiles" .options=${options} .value=${st.today}
+          @value-changed=${(e) => e.detail.value && e.detail.value !== st.today && this._ws({ type: "heating_control/set_today", day_type: e.detail.value })}></ha-control-select>` : nothing}
         ${this._weekMatrix(this._draft.week, st, false)}
         ${upcoming.length ? html`<div class="list-title">Geplante Zeiträume</div>
           <ha-md-list>${upcoming.map((p) => html`<ha-md-list-item>
@@ -1076,6 +1081,10 @@ class HeatingControlCard extends LitElement {
     .card-head h2 { flex: 1; margin: 0; font-size: var(--ha-card-header-font-size, var(--ha-font-size-2xl, 24px));
       font-weight: var(--ha-font-weight-normal, 400); line-height: 48px; color: var(--ha-card-header-color, var(--primary-text-color)); }
     .menu-fallback { display: flex; }
+    .today-line { padding: 4px 16px 12px; color: var(--secondary-text-color); font-size: var(--ha-font-size-m, 14px); }
+    .today-line b { color: var(--primary-text-color); font-weight: var(--ha-font-weight-medium, 500); }
+    ha-control-select.profiles { display: block; margin-bottom: 20px; --control-select-thickness: 48px;
+      --control-select-border-radius: var(--ha-border-radius-lg, 12px); --control-select-color: var(--primary-color); width: 100%; }
     .today-icon { width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
       color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 20%, transparent); }
     .today-name { font-size: var(--ha-font-size-l, 16px); font-weight: var(--ha-font-weight-medium, 500); }
