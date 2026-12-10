@@ -798,6 +798,29 @@ async def test_period_services(hass, freezer, fake):
         await hass.services.async_call(DOMAIN, "clear_period", {}, blocking=True)
 
 
+async def test_save_requires_admin(hass, freezer, fake, hass_ws_client, hass_read_only_access_token):
+    """Nicht-Admins dürfen die Einstellungen nicht ändern, wohl aber die Raumtemperatur."""
+    fake.add_climate("climate.trv_wz")
+    client = await hass_ws_client(hass, hass_read_only_access_token)
+    await setup(hass, freezer, [room()])
+
+    await client.send_json_auto_id({"type": "heating_control/get"})
+    cfg = (await client.receive_json())["result"]["config"]
+    cfg["rooms"][0]["schedules"]["buero"][0]["temp"] = 18.5
+    await client.send_json_auto_id({"type": "heating_control/save", "config": cfg})
+    msg = await client.receive_json()
+    assert not msg["success"]
+    assert msg["error"]["code"] == "unauthorized"
+
+    await client.send_json_auto_id(
+        {"type": "heating_control/set_manual", "room_id": "wohnzimmer", "temperature": 23}
+    )
+    msg = await client.receive_json()
+    assert msg["success"], msg
+    await hass.async_block_till_done()
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 23.0
+
+
 async def test_period_websocket(hass, freezer, fake, hass_ws_client):
     fake.add_climate("climate.trv_wz")
     client = await hass_ws_client(hass)

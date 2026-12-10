@@ -79,6 +79,9 @@ def ws_subscribe(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     _forward()
 
 
+# Räume, Thermostate und Pläne ändern dürfen nur Admins; Alltagsbefehle (Profil heute,
+# Raumtemperatur, Zeitraum) bleiben für alle Nutzer offen.
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {vol.Required("type"): "heating_control/save", vol.Required("config"): dict}
 )
