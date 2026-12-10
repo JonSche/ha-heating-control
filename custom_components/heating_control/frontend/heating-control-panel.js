@@ -3,7 +3,8 @@
 // Karte und Bibliotheken mit derselben Versionskennung (?v=…) laden wie die Seite, damit der
 // Browser nach einem Update nicht alte Dateien aus dem Cache nimmt.
 const VERSION_QUERY = new URL(import.meta.url).search;
-await import(new URL(`./heating-control-card.js${VERSION_QUERY}`, import.meta.url).href);
+// Die Karte liefert auch die Texte (Deutsch/Englisch je nach Sprache in HA)
+const { hcLocalize } = await import(new URL(`./heating-control-card.js${VERSION_QUERY}`, import.meta.url).href);
 const { LitElement, html, css, nothing, mdiPencil, mdiClose } =
   await import(new URL(`./heating-control-vendor.js${VERSION_QUERY}`, import.meta.url).href);
 
@@ -46,12 +47,13 @@ class HeatingControlPanel extends LitElement {
   }
 
   render() {
-    const base = this.panel?.title || "Heizung";
+    const t = (key, vars) => hcLocalize(this.hass, key, vars);
+    const base = this.panel?.title || t("default_title");
     const room = this._room;
     const editing = this._editing;
-    const title = editing ? (room ? `${room.name} bearbeiten` : "Einstellungen") : (room ? room.name : base);
+    const title = editing ? (room ? t("edit_room", { room: room.name }) : t("settings")) : (room ? room.name : base);
     let nav;
-    if (editing) nav = html`<ha-icon-button .path=${mdiClose} label="Bearbeiten beenden" @click=${() => this._setEditing(false)}></ha-icon-button>`;
+    if (editing) nav = html`<ha-icon-button .path=${mdiClose} .label=${t("end_edit")} @click=${() => this._setEditing(false)}></ha-icon-button>`;
     else if (room) nav = html`<ha-icon-button-arrow-prev .hass=${this.hass} @click=${() => this._card?.closeRoom()}></ha-icon-button-arrow-prev>`;
     else nav = html`<ha-menu-button .hass=${this.hass} .narrow=${this.narrow}></ha-menu-button>`;
     return html`
@@ -59,8 +61,8 @@ class HeatingControlPanel extends LitElement {
         ${nav}
         <div class="main-title">${title}</div>
         ${editing
-          ? html`<ha-button appearance="filled" class="done" @click=${() => this._setEditing(false)}>Fertig</ha-button>`
-          : html`<ha-icon-button .path=${mdiPencil} label=${room ? `${room.name} bearbeiten` : "Einstellungen"}
+          ? html`<ha-button appearance="filled" class="done" @click=${() => this._setEditing(false)}>${t("done")}</ha-button>`
+          : html`<ha-icon-button .path=${mdiPencil} .label=${room ? t("edit_room", { room: room.name }) : t("settings")}
               @click=${() => this._setEditing(true)}></ha-icon-button>`}
       </div>
       <div class="content">

@@ -3,39 +3,294 @@
     "step": {
       "user": {
         "title": "Heating Control",
-        "description": "Heizpläne mit Tagestypen einrichten. Räume, Thermostate und Zeitpläne verwaltest du danach in der Heating Control-Karte auf deinem Dashboard."
+        "description": "Set up heating schedules with profiles (day types). Rooms, thermostats and schedules are managed afterwards on the Heating page in the sidebar."
       }
     },
     "abort": {
-      "single_instance_allowed": "Heating Control ist bereits eingerichtet."
+      "single_instance_allowed": "Heating Control is already set up."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "period": {
+        "name": "Vacation",
+        "state_attributes": {
+          "kommende_zeitraeume": {
+            "name": "Upcoming periods"
+          },
+          "beginn": {
+            "name": "Start"
+          },
+          "ende": {
+            "name": "End"
+          },
+          "profil": {
+            "name": "Profile"
+          }
+        }
+      }
+    },
+    "select": {
+      "today": {
+        "name": "Profile today",
+        "state_attributes": {
+          "laut_wochenplan": {
+            "name": "According to weekly schedule"
+          },
+          "manuell_geaendert": {
+            "name": "Changed for today"
+          },
+          "feiertag": {
+            "name": "Holiday"
+          }
+        }
+      },
+      "week_mon": {
+        "name": "Weekly schedule Monday"
+      },
+      "week_tue": {
+        "name": "Weekly schedule Tuesday"
+      },
+      "week_wed": {
+        "name": "Weekly schedule Wednesday"
+      },
+      "week_thu": {
+        "name": "Weekly schedule Thursday"
+      },
+      "week_fri": {
+        "name": "Weekly schedule Friday"
+      },
+      "week_sat": {
+        "name": "Weekly schedule Saturday"
+      },
+      "week_sun": {
+        "name": "Weekly schedule Sunday"
+      }
+    },
+    "sensor": {
+      "room_target": {
+        "name": "{room} target temperature",
+        "state_attributes": {
+          "tagestyp": {
+            "name": "Profile"
+          },
+          "laut_plan": {
+            "name": "According to schedule"
+          },
+          "manuell": {
+            "name": "Manual"
+          },
+          "fenster_offen": {
+            "name": "Window open"
+          },
+          "block_seit": {
+            "name": "Block since"
+          },
+          "naechste_aenderung": {
+            "name": "Next change"
+          },
+          "naechster_sollwert": {
+            "name": "Next target temperature"
+          },
+          "raumtemperatur": {
+            "name": "Room temperature"
+          }
+        }
+      }
+    },
+    "switch": {
+      "enabled": {
+        "name": "Active"
+      }
+    }
+  },
+  "exceptions": {
+    "not_loaded": {
+      "message": "Heating Control is not set up"
+    },
+    "unknown_profile": {
+      "message": "Unknown profile: {profile}"
+    },
+    "unknown_day_type": {
+      "message": "Unknown profile: {day_type}"
+    },
+    "unknown_room": {
+      "message": "Unknown room"
+    },
+    "invalid_weekday_or_day_type": {
+      "message": "Invalid weekday or profile"
+    },
+    "start_missing": {
+      "message": "Start: date and time are missing"
+    },
+    "start_invalid": {
+      "message": "Start: invalid date or time"
+    },
+    "end_missing": {
+      "message": "End: date and time are missing"
+    },
+    "end_invalid": {
+      "message": "End: invalid date or time"
+    },
+    "end_before_start": {
+      "message": "The end must be after the start"
+    },
+    "end_in_past": {
+      "message": "The end is in the past"
+    },
+    "periods_overlap": {
+      "message": "Periods must not overlap"
+    },
+    "too_many_periods": {
+      "message": "At most {max} periods are allowed"
+    },
+    "invalid_period": {
+      "message": "Invalid period"
+    },
+    "no_running_period": {
+      "message": "No period is running at the moment"
+    },
+    "no_period_with_start": {
+      "message": "No period with this start"
+    },
+    "invalid_time": {
+      "message": "Invalid time: {value}"
+    },
+    "day_type_id_invalid": {
+      "message": "Invalid profile ID: {value}"
+    },
+    "room_id_invalid": {
+      "message": "Invalid room ID: {value}"
+    },
+    "day_type_name_missing": {
+      "message": "Profile name is missing"
+    },
+    "room_name_missing": {
+      "message": "Room name is missing"
+    },
+    "day_type_name_length": {
+      "message": "Profile name must be 1–40 characters long"
+    },
+    "room_name_length": {
+      "message": "Room name must be 1–40 characters long"
+    },
+    "points_count": {
+      "message": "{where}: 1–{max} switch points allowed"
+    },
+    "invalid_point": {
+      "message": "{where}: invalid switch point"
+    },
+    "invalid_temperature": {
+      "message": "{where}: invalid temperature"
+    },
+    "temperature_range": {
+      "message": "{where}: temperature must be between {min} and {max} °C"
+    },
+    "duplicate_time": {
+      "message": "{where}: duplicate time"
+    },
+    "first_point_midnight": {
+      "message": "{where}: the first switch point must be at 00:00"
+    },
+    "invalid_same_as": {
+      "message": "{room}: invalid “same as profile” setting"
+    },
+    "same_as_loop": {
+      "message": "{room}: “same as profile” forms a loop"
+    },
+    "config_not_object": {
+      "message": "Configuration must be an object"
+    },
+    "day_types_count": {
+      "message": "1–{max} profiles allowed"
+    },
+    "invalid_day_type": {
+      "message": "Invalid profile"
+    },
+    "day_type_ids_unique": {
+      "message": "Profile IDs must be unique"
+    },
+    "day_type_names_unique": {
+      "message": "Profile names must be unique"
+    },
+    "week_missing": {
+      "message": "Weekly schedule is missing"
+    },
+    "week_unknown_day_type": {
+      "message": "Weekly schedule: unknown profile for {weekday}"
+    },
+    "holiday_unknown_day_type": {
+      "message": "Holidays: unknown profile"
+    },
+    "workday_not_binary_sensor": {
+      "message": "The workday sensor must be a binary_sensor"
+    },
+    "window_temp_not_number": {
+      "message": "Open window temperature is not a number"
+    },
+    "window_temp_range": {
+      "message": "Open window temperature must be between {min} and {max} °C"
+    },
+    "window_delay_not_number": {
+      "message": "Open window delay is not a number"
+    },
+    "window_delay_range": {
+      "message": "Open window delay must be between 0 and {max} seconds"
+    },
+    "too_many_rooms": {
+      "message": "At most {max} rooms are allowed"
+    },
+    "invalid_room": {
+      "message": "Invalid room"
+    },
+    "room_ids_unique": {
+      "message": "Room IDs must be unique"
+    },
+    "room_climate_only": {
+      "message": "{room}: only climate entities are allowed"
+    },
+    "room_invalid_schedules": {
+      "message": "{room}: invalid schedules"
+    },
+    "room_temp_sensor_domain": {
+      "message": "{room}: the temperature sensor must be sensor.* or climate.*"
+    },
+    "room_window_sensors_domain": {
+      "message": "{room}: window contacts must be binary_sensor entities"
+    },
+    "room_wall_thermostat_domain": {
+      "message": "{room}: the wall thermostat must be a climate entity"
+    },
+    "room_wall_thermostat_is_trv": {
+      "message": "{room}: the wall thermostat cannot also be a radiator thermostat"
     }
   },
   "services": {
     "set_period": {
-      "name": "Zeitraum festlegen",
-      "description": "Setzt für alle Räume ein Profil (z. B. Abwesend) von einem Beginn bis zu einem Ende, etwa für einen Urlaub.",
+      "name": "Set period",
+      "description": "Applies a profile (e.g. Away) to all rooms from a start to an end time, for example for a vacation.",
       "fields": {
         "start": {
-          "name": "Beginn",
-          "description": "Ab wann das Profil gilt."
+          "name": "Start",
+          "description": "When the profile starts to apply."
         },
         "end": {
-          "name": "Ende",
-          "description": "Bis wann das Profil gilt. Danach gilt wieder der normale Plan."
+          "name": "End",
+          "description": "When the profile stops applying. The normal schedule resumes afterwards."
         },
         "profile": {
-          "name": "Profil",
-          "description": "Name oder ID des Profils. Ohne Angabe: Abwesend."
+          "name": "Profile",
+          "description": "Name or ID of the profile. Default: the Away profile (ID abwesend)."
         }
       }
     },
     "clear_period": {
-      "name": "Zeitraum löschen",
-      "description": "Löscht den laufenden Zeitraum oder, mit Beginn, einen kommenden.",
+      "name": "Clear period",
+      "description": "Removes the running period or, with a start, an upcoming one.",
       "fields": {
         "start": {
-          "name": "Beginn",
-          "description": "Beginn des zu löschenden Zeitraums. Ohne Angabe: der laufende."
+          "name": "Start",
+          "description": "Start of the period to remove. Default: the running one."
         }
       }
     }

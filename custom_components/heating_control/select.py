@@ -7,7 +7,6 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import WEEKDAY_LABELS
 from .entity import HeatingControlEntity
 from .model import WEEKDAYS
 
@@ -27,7 +26,7 @@ class _DayTypeSelect(HeatingControlEntity, SelectEntity):
 
 class TodaySelect(_DayTypeSelect):
     _attr_icon = "mdi:calendar-today"
-    _attr_name = "Tagestyp heute"
+    _attr_translation_key = "today"
 
     def __init__(self, manager) -> None:
         super().__init__(manager, "today")
@@ -58,7 +57,7 @@ class WeekdaySelect(_DayTypeSelect):
     def __init__(self, manager, weekday: str) -> None:
         super().__init__(manager, f"week_{weekday}")
         self._weekday = weekday
-        self._attr_name = f"Wochenplan {WEEKDAY_LABELS[weekday]}"
+        self._attr_translation_key = f"week_{weekday}"
 
     @property
     def current_option(self) -> str:

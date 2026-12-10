@@ -10,7 +10,7 @@ from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
-from .const import SIGNAL_UPDATED
+from .const import DOMAIN, SIGNAL_UPDATED
 from .model import ConfigError
 
 
@@ -37,7 +37,22 @@ def async_register_websocket(hass: HomeAssistant) -> None:
 
 
 def _not_loaded(connection, msg) -> None:
-    connection.send_error(msg["id"], "not_loaded", "Heating Control ist nicht eingerichtet")
+    _send_error(connection, msg, "not_loaded", ConfigError("not_loaded"))
+
+
+def _send_error(connection, msg, code: str, err: ConfigError) -> None:
+    """Fehler mit Übersetzungsschlüssel: die Karte zeigt ihn in der Sprache des Nutzers.
+
+    Der Text selbst ist in der Sprache von HA, falls die Karte die Übersetzung nicht laden kann.
+    """
+    connection.send_error(
+        msg["id"],
+        code,
+        err.message(connection.hass.config.language),
+        translation_key=err.key,
+        translation_domain=DOMAIN,
+        translation_placeholders=err.placeholders,
+    )
 
 
 @websocket_api.websocket_command({vol.Required("type"): "heating_control/get"})
@@ -76,7 +91,7 @@ async def ws_save(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     try:
         await manager.async_save_config(msg["config"])
     except ConfigError as err:
-        connection.send_error(msg["id"], "invalid_config", str(err))
+        _send_error(connection, msg, "invalid_config", err)
         return
     connection.send_result(msg["id"], {"config": manager.config})
 
@@ -93,7 +108,7 @@ async def ws_set_today(hass: HomeAssistant, connection, msg: dict[str, Any]) -> 
     try:
         await manager.async_set_today(msg["day_type"])
     except ConfigError as err:
-        connection.send_error(msg["id"], "invalid", str(err))
+        _send_error(connection, msg, "invalid", err)
         return
     connection.send_result(msg["id"])
 
@@ -114,7 +129,7 @@ async def ws_set_manual(hass: HomeAssistant, connection, msg: dict[str, Any]) ->
     try:
         await manager.async_set_manual(msg["room_id"], msg["temperature"])
     except ConfigError as err:
-        connection.send_error(msg["id"], "invalid", str(err))
+        _send_error(connection, msg, "invalid", err)
         return
     connection.send_result(msg["id"])
 
@@ -149,7 +164,7 @@ async def ws_set_period(hass: HomeAssistant, connection, msg: dict[str, Any]) ->
     try:
         await manager.async_set_period(msg["start"], msg["end"], msg["day_type"])
     except ConfigError as err:
-        connection.send_error(msg["id"], "invalid", str(err))
+        _send_error(connection, msg, "invalid", err)
         return
     connection.send_result(msg["id"])
 
@@ -166,6 +181,6 @@ async def ws_clear_period(hass: HomeAssistant, connection, msg: dict[str, Any]) 
     try:
         await manager.async_clear_period(msg.get("start"))
     except ConfigError as err:
-        connection.send_error(msg["id"], "invalid", str(err))
+        _send_error(connection, msg, "invalid", err)
         return
     connection.send_result(msg["id"])

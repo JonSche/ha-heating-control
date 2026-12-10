@@ -18,9 +18,313 @@ const {
 } = await import(new URL(`./heating-control-vendor.js${VERSION_QUERY}`, import.meta.url).href);
 
 const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
-const WEEKDAY_LABELS = {
-  mon: "Montag", tue: "Dienstag", wed: "Mittwoch", thu: "Donnerstag",
-  fri: "Freitag", sat: "Samstag", sun: "Sonntag",
+// Texte der Oberfläche. Sprache aus HA (hass.locale.language), Deutsch für „de*“, sonst Englisch.
+// Fehlermeldungen des Servers kommen dagegen aus translations/*.json (Abschnitt „exceptions“).
+const STRINGS = {
+  de: {
+    wd_mon: "Montag", wd_tue: "Dienstag", wd_wed: "Mittwoch", wd_thu: "Donnerstag",
+    wd_fri: "Freitag", wd_sat: "Samstag", wd_sun: "Sonntag",
+    default_title: "Heizung",
+    card_description: "Heizpläne pro Raum mit Profilen (Büro, Homeoffice, …)",
+    not_set_up: "Heating Control ist nicht eingerichtet",
+    save_failed: "Speichern fehlgeschlagen: {error}",
+    sub_no_thermostat: "Kein Thermostat zugeordnet",
+    sub_off: "Thermostat aus",
+    sub_paused: "Pausiert",
+    window_open: "Fenster offen",
+    sub_manual_until: "Manuell bis {time}",
+    sub_manual_midnight: "Manuell bis Mitternacht",
+    sub_from: "Ab {time}: {temp}",
+    sub_until_midnight: "Bis Mitternacht",
+    edit_room: "{room} bearbeiten",
+    settings: "Einstellungen",
+    back: "Zurück",
+    done: "Fertig",
+    edit: "Bearbeiten",
+    end_edit: "Bearbeiten beenden",
+    paused_title: "Heizungssteuerung pausiert",
+    paused_text: "Die Thermostate werden nicht nach Plan gestellt.",
+    resume: "Fortsetzen",
+    period_until: "{profile} bis {end}",
+    period_text: "Der Zeitraum überstimmt „Profil heute“ und den Wochenplan.",
+    end_period: "Beenden",
+    rooms: "Räume",
+    no_rooms: "Noch keine Räume. Über den Stift den ersten Raum anlegen.",
+    no_rooms_top: "Noch keine Räume. Über den Stift oben rechts den ersten Raum anlegen.",
+    target_short: "Soll {temp}",
+    reason_period: "Zeitraum bis {end}",
+    reason_override: "Bis Mitternacht umgestellt (Plan: {profile})",
+    holiday: "Feiertag",
+    by_week: "Laut Wochenplan",
+    profile_today: "Profil für heute",
+    edit_week: "Wochenplan bearbeiten",
+    plan_period: "Zeitraum planen",
+    profiles: "Profile",
+    today_day: "Heute, {day}",
+    planned_periods: "Geplante Zeiträume",
+    period_range: "{start} bis {end}",
+    delete_period: "Zeitraum löschen",
+    delete_period_q: "Zeitraum löschen?",
+    delete_period_text: "{profile} von {start} bis {end} wird entfernt.",
+    delete: "Löschen",
+    back_to_week: "Zurück zum Wochenplan",
+    menu: "Menü",
+    quoted: "„{name}“",
+    same_as_suffix: " (wie {src})",
+    room_no_thermostat: "Noch kein Thermostat zugeordnet. Über den Stift zuordnen.",
+    room_no_thermostat_top: "Noch kein Thermostat zugeordnet. Über den Stift oben rechts zuordnen.",
+    all_off: "Alle Thermostate stehen auf Aus und werden nicht angesteuert.",
+    hc_paused: "Heating Control ist pausiert.",
+    window_text: "Der Raum ist auf Frostschutz, bis das Fenster wieder geschlossen ist.",
+    manual_title: "Manuell {temp} bis {until}",
+    midnight: "Mitternacht",
+    manual_then: "Danach wieder laut Plan {profile}.",
+    back_to_plan: "Zurück zum Plan",
+    manual: "Manuell",
+    by_plan: "Laut Plan",
+    heating_dot: "Heizt · ",
+    current: "Aktuell {temp}",
+    target_temp: "Solltemperatur",
+    colder: "Kälter",
+    warmer: "Wärmer",
+    plan_from: "Laut Plan {profile}, ab {time} {temp}",
+    plan_midnight: "Laut Plan {profile} bis Mitternacht",
+    thermostats: "Thermostate",
+    not_found: "Nicht gefunden",
+    unavailable: "Nicht erreichbar",
+    off: "Aus",
+    heating: "Heizt",
+    today_suffix: "{name} (heute)",
+    own_plan: "Eigener Plan",
+    like: "Wie {name}",
+    schedule: "Heizplan",
+    profile: "Profil",
+    plan: "Plan",
+    linked_text: "{room} nutzt an {profile} den Plan von {src}. Änderungen daran gelten auch hier.",
+    edit_plan: "Plan {profile} bearbeiten",
+    time_point: "Zeitpunkt",
+    copy: "Übernehmen",
+    time_invalid: "Uhrzeit ungültig oder schon vergeben",
+    delete_point: "Zeitpunkt löschen",
+    none: "Keins",
+    sensor_trv: "Temperatur der Heizkörperthermostate",
+    room: "Raum",
+    name: "Name",
+    trvs: "Heizkörperthermostate",
+    no_free_trvs: "Keine freien Thermostate gefunden.",
+    temperature: "Temperatur",
+    wall_thermostat: "Wandthermostat",
+    wall_hint: "Sollwert-Änderungen am Wandthermostat gelten bis zum nächsten Zeitblock.",
+    room_temp_from: "Raumtemperatur von",
+    external_sensor: "Als externen Sensor an die Thermostate senden",
+    external_hint: "Zum Beispiel für SONOFF TRVZB",
+    window_contacts: "Fensterkontakte",
+    window_contacts_hint: "Der Raum geht auf Frostschutz, solange ein Fenster offen ist.",
+    no_contacts: "Keine Fenster- oder Türkontakte gefunden. Ohne Kontakte kann die eigene Erkennung der Thermostate helfen (Einstellungen → Fenster).",
+    delete_room_q: "Raum „{room}“ löschen?",
+    delete_room_text: "Der Raum wird mit allen Heizplänen gelöscht. Die Thermostate selbst bleiben unverändert.",
+    delete_room: "Raum löschen",
+    general: "Allgemein",
+    active: "Heizungssteuerung aktiv",
+    active_hint: "Aus: Heating Control stellt keine Thermostate mehr.",
+    thermostat_one: "{n} Thermostat",
+    thermostat_many: "{n} Thermostate",
+    sensor: "Sensor",
+    window_contact: "Fensterkontakt",
+    add_room: "Raum hinzufügen",
+    no_weekday: "an keinem Wochentag",
+    delete_profile: "Profil löschen",
+    add_profile: "Profil hinzufügen",
+    holidays: "Feiertage",
+    workday_sensor: "Arbeitstag-Sensor (Integration „Workday“)",
+    no_holiday_sensor: "Kein Feiertagssensor",
+    no_workday: "Noch kein Workday-Sensor vorhanden. Unter Einstellungen → Geräte & Dienste die Integration „Workday“ hinzufügen (Deutschland, Region z. B. Bayern oder Augsburg).",
+    holiday_profile: "An Feiertagen (Mo–Fr) gilt",
+    window: "Fenster",
+    trv_detection: "Eigene Fenstererkennung der Thermostate",
+    trv_detection_hint: "SONOFF TRVZB erkennt einen Temperatursturz am Heizkörper",
+    window_temp: "Temperatur bei offenem Fenster",
+    window_temp_hint: "Nur mit Fensterkontakten",
+    window_delay: "Verzögerung, bis ein offenes Fenster zählt",
+    delete_profile_q: "Profil „{name}“ löschen?",
+    delete_profile_text: "Das Profil wird mit allen zugehörigen Heizplänen gelöscht.",
+    rename_profile: "Profil umbenennen",
+    week: "Wochenplan",
+    copy_profile_opt: "Profil {profile} ({room})",
+    copy_room_opt: "{profile} aus {room}",
+    copy_title: "Plan „{profile}“ übernehmen",
+    end_after_start: "Das Ende muss nach dem Beginn liegen",
+    save: "Speichern",
+    add: "Hinzufügen",
+    new_profile_hint: "Ein neues Profil startet in jedem Raum als Kopie des heutigen Heizplans.",
+    period_hint: "Während des Zeitraums gilt das gewählte Profil in allen Räumen, danach wieder der normale Plan.",
+    from: "Von",
+    to: "Bis",
+    today_hint: "Gilt nur heute bis Mitternacht, danach wieder der Wochenplan.",
+    week_hint: "Standardprofil je Wochentag. Tippe in jeder Spalte das Profil an, das an diesem Tag gilt.",
+    source: "Quelle",
+    replace_hint: "Der bisherige Plan wird ersetzt.",
+    close: "Schließen",
+    cancel: "Abbrechen",
+  },
+  en: {
+    wd_mon: "Monday", wd_tue: "Tuesday", wd_wed: "Wednesday", wd_thu: "Thursday",
+    wd_fri: "Friday", wd_sat: "Saturday", wd_sun: "Sunday",
+    default_title: "Heating",
+    card_description: "Per-room heating schedules with profiles (office, home office, …)",
+    not_set_up: "Heating Control is not set up",
+    save_failed: "Saving failed: {error}",
+    sub_no_thermostat: "No thermostat assigned",
+    sub_off: "Thermostat off",
+    sub_paused: "Paused",
+    window_open: "Window open",
+    sub_manual_until: "Manual until {time}",
+    sub_manual_midnight: "Manual until midnight",
+    sub_from: "From {time}: {temp}",
+    sub_until_midnight: "Until midnight",
+    edit_room: "Edit {room}",
+    settings: "Settings",
+    back: "Back",
+    done: "Done",
+    edit: "Edit",
+    end_edit: "Stop editing",
+    paused_title: "Heating control paused",
+    paused_text: "The thermostats are not set according to the schedule.",
+    resume: "Resume",
+    period_until: "{profile} until {end}",
+    period_text: "The period overrides “Profile today” and the weekly schedule.",
+    end_period: "End",
+    rooms: "Rooms",
+    no_rooms: "No rooms yet. Use the pencil to add the first room.",
+    no_rooms_top: "No rooms yet. Use the pencil at the top right to add the first room.",
+    target_short: "Target {temp}",
+    reason_period: "Period until {end}",
+    reason_override: "Changed until midnight (schedule: {profile})",
+    holiday: "Holiday",
+    by_week: "According to weekly schedule",
+    profile_today: "Profile for today",
+    edit_week: "Edit weekly schedule",
+    plan_period: "Plan a period",
+    profiles: "Profiles",
+    today_day: "Today, {day}",
+    planned_periods: "Planned periods",
+    period_range: "{start} to {end}",
+    delete_period: "Delete period",
+    delete_period_q: "Delete period?",
+    delete_period_text: "{profile} from {start} to {end} will be removed.",
+    delete: "Delete",
+    back_to_week: "Back to weekly schedule",
+    menu: "Menu",
+    quoted: "“{name}”",
+    same_as_suffix: " (same as {src})",
+    room_no_thermostat: "No thermostat assigned yet. Use the pencil to assign one.",
+    room_no_thermostat_top: "No thermostat assigned yet. Use the pencil at the top right to assign one.",
+    all_off: "All thermostats are off and are not controlled.",
+    hc_paused: "Heating Control is paused.",
+    window_text: "The room is on frost protection until the window is closed again.",
+    manual_title: "Manual {temp} until {until}",
+    midnight: "midnight",
+    manual_then: "Then back to schedule {profile}.",
+    back_to_plan: "Back to schedule",
+    manual: "Manual",
+    by_plan: "Scheduled",
+    heating_dot: "Heating · ",
+    current: "Currently {temp}",
+    target_temp: "Target temperature",
+    colder: "Colder",
+    warmer: "Warmer",
+    plan_from: "Schedule {profile}, from {time} {temp}",
+    plan_midnight: "Schedule {profile} until midnight",
+    thermostats: "Thermostats",
+    not_found: "Not found",
+    unavailable: "Unavailable",
+    off: "Off",
+    heating: "Heating",
+    today_suffix: "{name} (today)",
+    own_plan: "Own schedule",
+    like: "Same as {name}",
+    schedule: "Heating schedule",
+    profile: "Profile",
+    plan: "Schedule",
+    linked_text: "On {profile}, {room} uses the schedule of {src}. Changes to it apply here too.",
+    edit_plan: "Edit schedule {profile}",
+    time_point: "Time",
+    copy: "Copy",
+    time_invalid: "Time invalid or already used",
+    delete_point: "Delete time",
+    none: "None",
+    sensor_trv: "Temperature of the radiator thermostats",
+    room: "Room",
+    name: "Name",
+    trvs: "Radiator thermostats",
+    no_free_trvs: "No unassigned thermostats found.",
+    temperature: "Temperature",
+    wall_thermostat: "Wall thermostat",
+    wall_hint: "Target changes on the wall thermostat apply until the next time block.",
+    room_temp_from: "Room temperature from",
+    external_sensor: "Send to the thermostats as external sensor",
+    external_hint: "For example for SONOFF TRVZB",
+    window_contacts: "Window contacts",
+    window_contacts_hint: "The room switches to frost protection while a window is open.",
+    no_contacts: "No window or door contacts found. Without contacts, the thermostats’ own detection can help (Settings → Window).",
+    delete_room_q: "Delete room “{room}”?",
+    delete_room_text: "The room is deleted with all of its schedules. The thermostats themselves stay unchanged.",
+    delete_room: "Delete room",
+    general: "General",
+    active: "Heating control active",
+    active_hint: "Off: Heating Control no longer sets any thermostat.",
+    thermostat_one: "{n} thermostat",
+    thermostat_many: "{n} thermostats",
+    sensor: "Sensor",
+    window_contact: "Window contact",
+    add_room: "Add room",
+    no_weekday: "on no weekday",
+    delete_profile: "Delete profile",
+    add_profile: "Add profile",
+    holidays: "Holidays",
+    workday_sensor: "Workday sensor (“Workday” integration)",
+    no_holiday_sensor: "No holiday sensor",
+    no_workday: "No Workday sensor yet. Add the “Workday” integration under Settings → Devices & services (with your country and region).",
+    holiday_profile: "On holidays (Mon–Fri) use",
+    window: "Window",
+    trv_detection: "Thermostats’ own window detection",
+    trv_detection_hint: "SONOFF TRVZB detects a temperature drop at the radiator",
+    window_temp: "Temperature while a window is open",
+    window_temp_hint: "Only with window contacts",
+    window_delay: "Delay until an open window counts",
+    delete_profile_q: "Delete profile “{name}”?",
+    delete_profile_text: "The profile is deleted with all of its schedules.",
+    rename_profile: "Rename profile",
+    week: "Weekly schedule",
+    copy_profile_opt: "Profile {profile} ({room})",
+    copy_room_opt: "{profile} from {room}",
+    copy_title: "Copy into schedule “{profile}”",
+    end_after_start: "The end must be after the start",
+    save: "Save",
+    add: "Add",
+    new_profile_hint: "A new profile starts in every room as a copy of today’s schedule.",
+    period_hint: "During the period the chosen profile applies in all rooms, afterwards the normal schedule resumes.",
+    from: "From",
+    to: "To",
+    today_hint: "Applies only today until midnight, then the weekly schedule resumes.",
+    week_hint: "Default profile per weekday. In each column, tap the profile that applies on that day.",
+    source: "Source",
+    replace_hint: "The current schedule will be replaced.",
+    close: "Close",
+    cancel: "Cancel",
+  },
+};
+
+// Sprache der Oberfläche: Deutsch für „de“, „de-AT“ usw., sonst Englisch
+export const hcLang = (hass) => {
+  const lang = String(hass?.locale?.language || hass?.language || document.documentElement.lang || "en").toLowerCase();
+  return lang.startsWith("de") ? "de" : "en";
+};
+
+// Text zum Schlüssel, {platzhalter} werden ersetzt
+export const hcLocalize = (hass, key, vars = {}) => {
+  const text = STRINGS[hcLang(hass)][key] ?? STRINGS.en[key] ?? key;
+  return text.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
 };
 const ALL_SECTIONS = ["today", "rooms", "week", "settings"];
 const MIN_T = 4, MAX_T = 35, STEP = 0.5;
@@ -69,7 +373,7 @@ class HeatingControlCard extends LitElement {
 
   constructor() {
     super();
-    this._config = { title: "Heizung", sections: ALL_SECTIONS, history: false, header_settings: false };
+    this._config = { sections: ALL_SECTIONS, history: false, header_settings: false };
     this._data = null;        // {config, status} vom Server
     this._draft = null;       // lokal bearbeitete Konfiguration
     this._dirty = false;
@@ -89,7 +393,8 @@ class HeatingControlCard extends LitElement {
   setConfig(config) {
     // history: true → Raumansicht über die Adresse (#raum), Zurück-Taste funktioniert
     // header_settings: true → keine eigene Kopfzeile, die Seite „Heizung“ hat Zurück-Pfeil und Stift
-    this._config = { title: "Heizung", sections: ALL_SECTIONS, history: false, header_settings: false, ...config };
+    // Ohne title: „Heizung“ bzw. „Heating“ je nach Sprache
+    this._config = { sections: ALL_SECTIONS, history: false, header_settings: false, ...config };
   }
 
   getCardSize() { return 8; }
@@ -131,6 +436,7 @@ class HeatingControlCard extends LitElement {
 
   willUpdate(changed) {
     if (changed.has("hass") && this.hass && !this._unsub) this._subscribe();
+    if (changed.has("hass") && this.hass) this._loadErrorTexts();
   }
 
   // Nur neu zeichnen, wenn sich für die Karte relevante Zustände geändert haben
@@ -165,7 +471,7 @@ class HeatingControlCard extends LitElement {
       if (first) this._syncFromLocation();
       if (this._view && !this._room(this._view)) this._view = null;
     }, { type: "heating_control/subscribe" }).catch((err) => {
-      this._error = err && err.message ? err.message : "Heating Control ist nicht eingerichtet";
+      this._error = err && err.message ? this._errText(err) : this._t("not_set_up");
       this._unsub = null;
     });
   }
@@ -183,7 +489,7 @@ class HeatingControlCard extends LitElement {
       if (!s) return "x";
       const a = s.attributes;
       return `${s.state}|${a.current_temperature}|${a.temperature}|${a.hvac_action}|${a.friendly_name}`;
-    }).join(";") + `|${this.hass.themes?.darkMode}`;
+    }).join(";") + `|${this.hass.themes?.darkMode}|${hcLang(this.hass)}`;
   }
 
   // ------------------------------------------------------------ Navigation
@@ -226,13 +532,35 @@ class HeatingControlCard extends LitElement {
       this._dirty = false;
       this._draft = clone(res.config);
     } catch (err) {
-      this._toast(`Speichern fehlgeschlagen: ${err.message || err}`);
+      this._toast(this._t("save_failed", { error: this._errText(err) }));
     }
   }
 
   async _ws(msg) {
     try { await this.hass.callWS(msg); return true; }
-    catch (err) { this._toast(err.message || String(err)); return false; }
+    catch (err) { this._toast(this._errText(err)); return false; }
+  }
+
+  // Fehlermeldungen des Servers haben einen Übersetzungsschlüssel (translations/*.json → exceptions).
+  // HA lädt diese Texte in der Sprache des Nutzers; ohne sie bleibt der Text des Servers.
+  _loadErrorTexts() {
+    const lang = this.hass.locale?.language || this.hass.language;
+    if (this._errLang === lang || typeof this.hass.loadBackendTranslation !== "function") return;
+    this._errLang = lang;
+    this.hass.loadBackendTranslation("exceptions", "heating_control")
+      .then((localize) => { this._errLocalize = localize; })
+      .catch(() => {});
+  }
+
+  _errText(err) {
+    if (err && err.translation_key && this._errLocalize) {
+      const text = this._errLocalize(
+        `component.${err.translation_domain || "heating_control"}.exceptions.${err.translation_key}.message`,
+        err.translation_placeholders || {},
+      );
+      if (text) return text;
+    }
+    return (err && err.message) || String(err);
   }
 
   // Meldung unten im Bild wie bei HA
@@ -265,6 +593,10 @@ class HeatingControlCard extends LitElement {
 
   // ------------------------------------------------------------ Hilfen
 
+  _t(key, vars) { return hcLocalize(this.hass, key, vars); }
+  _wd(day) { return this._t(`wd_${day}`); }
+  _q(name) { return this._t("quoted", { name }); }
+
   _dtName(id) { return (this._draft.day_types.find((d) => d.id === id) || { name: id }).name; }
   // Profil, dessen Plan der Raum für `id` nutzt („wie Profil X“, Ketten aufgelöst)
   _src(room, id) {
@@ -282,14 +614,14 @@ class HeatingControlCard extends LitElement {
 
   _fmtN(v) {
     if (num(v) == null) return "–";
-    const lang = this.hass?.locale?.language || this.hass?.language || "de";
+    const lang = this.hass?.locale?.language || this.hass?.language || hcLang(this.hass);
     return new Intl.NumberFormat(lang, { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(Number(v));
   }
   _fmtT(v) { return num(v) == null ? "–" : `${this._fmtN(v)} ${this._unit}`; }
   _fmtWhen(key) {
     const d = new Date(key);
     if (Number.isNaN(d.getTime())) return key;
-    const lang = this.hass?.locale?.language || "de";
+    const lang = this.hass?.locale?.language || this.hass?.language || hcLang(this.hass);
     return new Intl.DateTimeFormat(lang, { weekday: "short", day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" }).format(d);
   }
 
@@ -325,12 +657,12 @@ class HeatingControlCard extends LitElement {
   _roomSub(room) {
     const st = this._rs(room);
     const hw = this._roomHw(room);
-    if (hw.none) return "Kein Thermostat zugeordnet";
-    if (hw.off) return "Thermostat aus";
-    if (!this._draft.enabled) return "Pausiert";
-    if (st.window_open) return "Fenster offen";
-    if (this._isManual(room)) return st.next_change ? `Manuell bis ${st.next_change}` : "Manuell bis Mitternacht";
-    return st.next_change ? `Ab ${st.next_change}: ${this._fmtT(st.next_temp)}` : "Bis Mitternacht";
+    if (hw.none) return this._t("sub_no_thermostat");
+    if (hw.off) return this._t("sub_off");
+    if (!this._draft.enabled) return this._t("sub_paused");
+    if (st.window_open) return this._t("window_open");
+    if (this._isManual(room)) return st.next_change ? this._t("sub_manual_until", { time: st.next_change }) : this._t("sub_manual_midnight");
+    return st.next_change ? this._t("sub_from", { time: st.next_change, temp: this._fmtT(st.next_temp) }) : this._t("sub_until_midnight");
   }
 
   _entities(domain, filter) {
@@ -396,13 +728,14 @@ class HeatingControlCard extends LitElement {
 
   // Kopfzeile, wenn die Karte auf einem Dashboard liegt (auf der Seite „Heizung“ übernimmt das die Leiste)
   _renderOwnHeader(room) {
-    const title = this._editing ? (room ? `${room.name} bearbeiten` : "Einstellungen") : (room ? room.name : this._config.title);
+    const title = this._editing ? (room ? this._t("edit_room", { room: room.name }) : this._t("settings"))
+      : (room ? room.name : (this._config.title ?? this._t("default_title")));
     return html`<div class="own-header ${this._editing ? "edit" : ""}">
-      ${room && !this._editing ? html`<ha-icon-button .path=${mdiArrowLeft} label="Zurück" @click=${() => this._closeRoom()}></ha-icon-button>` : nothing}
+      ${room && !this._editing ? html`<ha-icon-button .path=${mdiArrowLeft} .label=${this._t("back")} @click=${() => this._closeRoom()}></ha-icon-button>` : nothing}
       <div class="own-title">${title}</div>
       ${this._editing
-        ? html`<ha-button appearance="filled" @click=${() => { this.editing = false; }}>Fertig</ha-button>`
-        : html`<ha-icon-button .path=${mdiPencil} label="Bearbeiten" @click=${() => { this.editing = true; }}></ha-icon-button>`}
+        ? html`<ha-button appearance="filled" @click=${() => { this.editing = false; }}>${this._t("done")}</ha-button>`
+        : html`<ha-icon-button .path=${mdiPencil} .label=${this._t("edit")} @click=${() => { this.editing = true; }}></ha-icon-button>`}
     </div>`;
   }
 
@@ -411,22 +744,22 @@ class HeatingControlCard extends LitElement {
   _renderAlerts() {
     const st = this._data.status;
     return html`
-      ${this._draft.enabled ? nothing : html`<ha-alert alert-type="warning" title="Heizungssteuerung pausiert">
-        Die Thermostate werden nicht nach Plan gestellt.
-        <ha-button slot="action" appearance="plain" @click=${() => { this._draft.enabled = true; this._changed(); }}>Fortsetzen</ha-button>
+      ${this._draft.enabled ? nothing : html`<ha-alert alert-type="warning" .title=${this._t("paused_title")}>
+        ${this._t("paused_text")}
+        <ha-button slot="action" appearance="plain" @click=${() => { this._draft.enabled = true; this._changed(); }}>${this._t("resume")}</ha-button>
       </ha-alert>`}
-      ${st.period ? html`<ha-alert alert-type="info" title="${this._dtName(st.period.day_type)} bis ${this._fmtWhen(st.period.end)}">
-        Der Zeitraum überstimmt „Profil heute“ und den Wochenplan.
-        <ha-button slot="action" appearance="plain" @click=${() => this._ws({ type: "heating_control/clear_period" })}>Beenden</ha-button>
+      ${st.period ? html`<ha-alert alert-type="info" .title=${this._t("period_until", { profile: this._dtName(st.period.day_type), end: this._fmtWhen(st.period.end) })}>
+        ${this._t("period_text")}
+        <ha-button slot="action" appearance="plain" @click=${() => this._ws({ type: "heating_control/clear_period" })}>${this._t("end_period")}</ha-button>
       </ha-alert>` : nothing}`;
   }
 
   _renderRooms() {
     if (!this._draft.rooms.length) {
-      return html`<ha-card header="Räume"><div class="card-content secondary">
-        Noch keine Räume. Über den Stift ${this._config.header_settings ? "oben rechts" : ""} den ersten Raum anlegen.</div></ha-card>`;
+      return html`<ha-card .header=${this._t("rooms")}><div class="card-content secondary">
+        ${this._t(this._config.header_settings ? "no_rooms_top" : "no_rooms")}</div></ha-card>`;
     }
-    return html`<div class="section-title">Räume</div>
+    return html`<div class="section-title">${this._t("rooms")}</div>
       <div class="grid">${repeat(this._draft.rooms, (r) => r.id, (r) => this._renderTile(r))}</div>`;
   }
 
@@ -448,7 +781,7 @@ class HeatingControlCard extends LitElement {
       <div class="tile-icon">${this._icon(hw.off ? mdiRadiatorOff : mdiRadiator)}${badge}</div>
       <div class="tile-info">
         <div class="tile-name">${room.name}</div>
-        <div class="tile-state">${this._fmtT(this._roomTemp(room))} · Soll ${this._fmtT(target)}</div>
+        <div class="tile-state">${this._fmtT(this._roomTemp(room))} · ${this._t("target_short", { temp: this._fmtT(target) })}</div>
         <div class="tile-sub">${this._roomSub(room)}</div>
       </div>
     </ha-card>`;
@@ -461,27 +794,27 @@ class HeatingControlCard extends LitElement {
     const period = st.period;
     const upcoming = (st.periods || []).filter((p) => !period || p.start !== period.start);
     let reason;
-    if (period) reason = `Zeitraum bis ${this._fmtWhen(period.end)}`;
-    else if (st.override_active) reason = `Bis Mitternacht umgestellt (Plan: ${this._dtName(st.planned)})`;
-    else if (st.holiday) reason = "Feiertag";
-    else reason = "Laut Wochenplan";
+    if (period) reason = this._t("reason_period", { end: this._fmtWhen(period.end) });
+    else if (st.override_active) reason = this._t("reason_override", { profile: this._dtName(st.planned) });
+    else if (st.holiday) reason = this._t("holiday");
+    else reason = this._t("by_week");
     const options = this._draft.day_types.map((d) => ({ value: d.id, label: d.name }));
     // Bis 4 Profile: Umschalter mit einem Tipp direkt in der Karte, sonst über Dialog
     const oneClick = !period && options.length <= 4 && !!customElements.get("ha-control-select");
     const menu = [
-      ...(period || oneClick ? [] : [{ value: "today", label: "Profil für heute", icon: mdiCalendarToday }]),
-      { value: "week", label: "Wochenplan bearbeiten", icon: mdiCalendarEdit },
-      { value: "period", label: "Zeitraum planen", icon: mdiCalendarRange },
+      ...(period || oneClick ? [] : [{ value: "today", label: this._t("profile_today"), icon: mdiCalendarToday }]),
+      { value: "week", label: this._t("edit_week"), icon: mdiCalendarEdit },
+      { value: "period", label: this._t("plan_period"), icon: mdiCalendarRange },
     ];
     return html`<ha-card class="week-card">
       <div class="card-head">
-        <h2>Profile</h2>
+        <h2>${this._t("profiles")}</h2>
         ${this._menu(menu, (v) => (v === "today" ? this._openTodayDialog() : v === "week" ? this._openWeekDialog() : this._openPeriodDialog()))}
       </div>
-      ${oneClick ? html`<div class="today-line"><b>Heute, ${WEEKDAY_LABELS[st.weekday]}</b> · ${reason}</div>` : html`<ha-md-list>
+      ${oneClick ? html`<div class="today-line"><b>${this._t("today_day", { day: this._wd(st.weekday) })}</b> · ${reason}</div>` : html`<ha-md-list>
         <ha-md-list-item type=${period ? "text" : "button"} @click=${() => !period && this._openTodayDialog()}>
           <div slot="start" class="today-icon">${this._icon(period ? mdiAirplane : mdiCalendarToday)}</div>
-          <span slot="overline">Heute, ${WEEKDAY_LABELS[st.weekday]}</span>
+          <span slot="overline">${this._t("today_day", { day: this._wd(st.weekday) })}</span>
           <span slot="headline" class="today-name">${this._dtName(st.today)}</span>
           <span slot="supporting-text">${reason}</span>
         </ha-md-list-item>
@@ -490,18 +823,18 @@ class HeatingControlCard extends LitElement {
         ${oneClick ? html`<ha-control-select class="profiles" .options=${options} .value=${st.today}
           @value-changed=${(e) => e.detail.value && e.detail.value !== st.today && this._ws({ type: "heating_control/set_today", day_type: e.detail.value })}></ha-control-select>` : nothing}
         ${this._weekMatrix(this._draft.week, st, false)}
-        ${upcoming.length ? html`<div class="list-title">Geplante Zeiträume</div>
+        ${upcoming.length ? html`<div class="list-title">${this._t("planned_periods")}</div>
           <ha-md-list>${upcoming.map((p) => html`<ha-md-list-item>
             <ha-svg-icon slot="start" .path=${mdiAirplane}></ha-svg-icon>
             <span slot="headline">${this._dtName(p.day_type)}</span>
-            <span slot="supporting-text">${this._fmtWhen(p.start)} bis ${this._fmtWhen(p.end)}</span>
-            <ha-icon-button slot="end" .path=${mdiDeleteOutline} label="Zeitraum löschen"
-              @click=${() => this._confirm("Zeitraum löschen?", `${this._dtName(p.day_type)} von ${this._fmtWhen(p.start)} bis ${this._fmtWhen(p.end)} wird entfernt.`, "Löschen",
+            <span slot="supporting-text">${this._t("period_range", { start: this._fmtWhen(p.start), end: this._fmtWhen(p.end) })}</span>
+            <ha-icon-button slot="end" .path=${mdiDeleteOutline} .label=${this._t("delete_period")}
+              @click=${() => this._confirm(this._t("delete_period_q"), this._t("delete_period_text", { profile: this._dtName(p.day_type), start: this._fmtWhen(p.start), end: this._fmtWhen(p.end) }), this._t("delete"),
                 () => this._ws({ type: "heating_control/clear_period", start: p.start }))}></ha-icon-button>
           </ha-md-list-item>`)}</ha-md-list>` : nothing}
       </div>
       ${st.override_active && !period ? html`<div class="card-actions">
-        <ha-button appearance="plain" @click=${() => this._ws({ type: "heating_control/set_today", day_type: st.planned })}>Zurück zum Wochenplan</ha-button>
+        <ha-button appearance="plain" @click=${() => this._ws({ type: "heating_control/set_today", day_type: st.planned })}>${this._t("back_to_week")}</ha-button>
       </div>` : nothing}
     </ha-card>`;
   }
@@ -516,7 +849,7 @@ class HeatingControlCard extends LitElement {
       const isToday = !editable && w === today;
       const effective = isToday && st.today === t.id && st.today !== week[w];
       const cls = `cell ${on ? "on" : ""} ${effective ? "eff" : ""} ${isToday ? "today" : ""} ${isToday && st.today !== week[w] && on ? "replaced" : ""}`;
-      const label = `${WEEKDAY_LABELS[w]}: ${t.name}`;
+      const label = `${this._wd(w)}: ${t.name}`;
       return editable
         ? html`<button class=${cls} aria-label=${label} aria-pressed=${on ? "true" : "false"} @click=${() => onPick(w, t.id)}>
             ${on ? this._icon(mdiCheck) : nothing}</button>`
@@ -524,7 +857,7 @@ class HeatingControlCard extends LitElement {
     };
     return html`<div class="matrix ${editable ? "editable" : ""}" role=${editable ? "group" : "table"}>
       <span></span>
-      ${WEEKDAYS.map((w) => html`<span class="day ${w === today && !editable ? "today" : ""}">${WEEKDAY_LABELS[w].slice(0, 2)}</span>`)}
+      ${WEEKDAYS.map((w) => html`<span class="day ${w === today && !editable ? "today" : ""}">${this._wd(w).slice(0, 2)}</span>`)}
       ${types.map((t) => html`<span class="pname">${t.name}</span>${WEEKDAYS.map((w) => cell(t, w))}`)}
     </div>`;
   }
@@ -533,7 +866,7 @@ class HeatingControlCard extends LitElement {
   _menu(items, onSelect) {
     if (customElements.get("ha-dropdown")) {
       return html`<ha-dropdown placement="bottom-end" @wa-select=${(e) => onSelect(e.detail.item.value)}>
-        <ha-icon-button slot="trigger" .path=${mdiDotsVertical} label="Menü"></ha-icon-button>
+        <ha-icon-button slot="trigger" .path=${mdiDotsVertical} .label=${this._t("menu")}></ha-icon-button>
         ${items.map((i) => html`<ha-dropdown-item .value=${i.value}><ha-svg-icon slot="icon" .path=${i.icon}></ha-svg-icon>${i.label}</ha-dropdown-item>`)}
       </ha-dropdown>`;
     }
@@ -549,30 +882,30 @@ class HeatingControlCard extends LitElement {
     const hw = this._roomHw(room);
     const today = this._data.status.today;
     const src = this._src(room, today);
-    const profile = `„${this._dtName(today)}“` + (src !== today ? ` (wie „${this._dtName(src)}“)` : "");
+    const profile = this._q(this._dtName(today)) + (src !== today ? this._t("same_as_suffix", { src: this._q(this._dtName(src)) }) : "");
     const controllable = !hw.none && !hw.off;
     let status = nothing;
     if (hw.none) {
-      status = html`<ha-alert alert-type="info">Noch kein Thermostat zugeordnet. Über den Stift ${this._config.header_settings ? "oben rechts" : ""} zuordnen.</ha-alert>`;
+      status = html`<ha-alert alert-type="info">${this._t(this._config.header_settings ? "room_no_thermostat_top" : "room_no_thermostat")}</ha-alert>`;
     } else if (hw.off) {
-      status = html`<ha-alert alert-type="info">Alle Thermostate stehen auf Aus und werden nicht angesteuert.</ha-alert>`;
+      status = html`<ha-alert alert-type="info">${this._t("all_off")}</ha-alert>`;
     } else if (!this._draft.enabled) {
-      status = html`<ha-alert alert-type="warning">Heating Control ist pausiert.</ha-alert>`;
+      status = html`<ha-alert alert-type="warning">${this._t("hc_paused")}</ha-alert>`;
     } else if (st.window_open) {
-      status = html`<ha-alert alert-type="info" title="Fenster offen">Der Raum ist auf Frostschutz, bis das Fenster wieder geschlossen ist.</ha-alert>`;
+      status = html`<ha-alert alert-type="info" .title=${this._t("window_open")}>${this._t("window_text")}</ha-alert>`;
     } else if (manual) {
-      status = html`<ha-alert alert-type="info" title="Manuell ${this._fmtT(target)} bis ${st.next_change || "Mitternacht"}">
-        Danach wieder laut Plan ${profile}.
-        <ha-button slot="action" appearance="plain" @click=${() => this._resetManual(room)}>Zurück zum Plan</ha-button>
+      status = html`<ha-alert alert-type="info" .title=${this._t("manual_title", { temp: this._fmtT(target), until: st.next_change || this._t("midnight") })}>
+        ${this._t("manual_then", { profile })}
+        <ha-button slot="action" appearance="plain" @click=${() => this._resetManual(room)}>${this._t("back_to_plan")}</ha-button>
       </ha-alert>`;
     }
-    const label = manual ? "Manuell" : "Laut Plan";
+    const label = manual ? this._t("manual") : this._t("by_plan");
     const step = (d) => this._setManual(room, (this._target(room) ?? 20) + d);
     const slider = customElements.get("ha-control-circular-slider");
     const big = html`<div class="big ${manual ? "manual" : ""}">
         <div class="big-label">${label}</div>
         <div class="big-number">${this._fmtN(target)}<span class="big-unit">${this._unit}</span></div>
-        <div class="big-current">${this._icon(hw.heating ? mdiRadiator : mdiRadiator)}${hw.heating ? "Heizt · " : ""}Aktuell ${this._fmtT(this._roomTemp(room))}</div>
+        <div class="big-current">${this._icon(hw.heating ? mdiRadiator : mdiRadiator)}${hw.heating ? this._t("heating_dot") : ""}${this._t("current", { temp: this._fmtT(this._roomTemp(room)) })}</div>
       </div>`;
     return html`
       ${status}
@@ -583,30 +916,30 @@ class HeatingControlCard extends LitElement {
               .value=${target ?? 20} .current=${this._roomTemp(room) ?? undefined}
               .min=${MIN_T} .max=${MAX_T} .step=${STEP} mode="start"
               .disabled=${!controllable}
-              label="Solltemperatur"
+              .label=${this._t("target_temp")}
               @value-changed=${(e) => this._setManual(room, e.detail.value)}
             ></ha-control-circular-slider>` : nothing}
           ${big}
         </div>
         <div class="dial-buttons">
-          <ha-outlined-icon-button .disabled=${!controllable} label="Kälter" @click=${() => step(-STEP)}>${this._icon(mdiMinus)}</ha-outlined-icon-button>
-          <ha-outlined-icon-button .disabled=${!controllable} label="Wärmer" @click=${() => step(STEP)}>${this._icon(mdiPlus)}</ha-outlined-icon-button>
+          <ha-outlined-icon-button .disabled=${!controllable} .label=${this._t("colder")} @click=${() => step(-STEP)}>${this._icon(mdiMinus)}</ha-outlined-icon-button>
+          <ha-outlined-icon-button .disabled=${!controllable} .label=${this._t("warmer")} @click=${() => step(STEP)}>${this._icon(mdiPlus)}</ha-outlined-icon-button>
         </div>
-        ${!manual && controllable && st.next_change ? html`<div class="secondary center">Laut Plan ${profile}, ab ${st.next_change} ${this._fmtT(st.next_temp)}</div>`
-          : !manual && controllable ? html`<div class="secondary center">Laut Plan ${profile} bis Mitternacht</div>` : nothing}
+        ${!manual && controllable && st.next_change ? html`<div class="secondary center">${this._t("plan_from", { profile, time: st.next_change, temp: this._fmtT(st.next_temp) })}</div>`
+          : !manual && controllable ? html`<div class="secondary center">${this._t("plan_midnight", { profile })}</div>` : nothing}
       </ha-card>
       ${room.climate_entities.length ? this._renderThermostats(room) : nothing}
       </div><div class="col">${this._renderEditor(room)}</div></div>`;
   }
 
   _renderThermostats(room) {
-    return html`<ha-card header="Thermostate">
+    return html`<ha-card .header=${this._t("thermostats")}>
       <ha-md-list>${room.climate_entities.map((id) => {
         const s = this._state(id);
         const a = s ? s.attributes : {};
-        let text = "Nicht gefunden";
-        if (s && s.state === "unavailable") text = "Nicht erreichbar";
-        else if (s) text = `${this._fmtT(a.current_temperature)} · Soll ${this._fmtT(a.temperature)}${s.state === "off" ? " · Aus" : a.hvac_action === "heating" ? " · Heizt" : ""}`;
+        let text = this._t("not_found");
+        if (s && s.state === "unavailable") text = this._t("unavailable");
+        else if (s) text = `${this._fmtT(a.current_temperature)} · ${this._t("target_short", { temp: this._fmtT(a.temperature) })}${s.state === "off" ? ` · ${this._t("off")}` : a.hvac_action === "heating" ? ` · ${this._t("heating")}` : ""}`;
         const color = !s || s.state === "unavailable" ? "var(--error-color)"
           : a.hvac_action === "heating" ? "var(--state-climate-heat-color, #ff8100)" : "var(--secondary-text-color)";
         return html`<ha-md-list-item type="button" @click=${() => this._moreInfo(id)}>
@@ -628,35 +961,35 @@ class HeatingControlCard extends LitElement {
     const src = this._src(room, tab);
     const linked = src !== tab;
     const points = room.schedules[src] || [];
-    const tabOptions = this._draft.day_types.map((d) => ({ value: d.id, label: d.id === st.today ? `${d.name} (heute)` : d.name }));
+    const tabOptions = this._draft.day_types.map((d) => ({ value: d.id, label: d.id === st.today ? this._t("today_suffix", { name: d.name }) : d.name }));
     // „wie Profil X“: nur Profile anbieten, die nicht (über Umwege) auf dieses Profil zeigen
-    const sameOptions = [{ value: NONE, label: "Eigener Plan" }, ...this._draft.day_types
+    const sameOptions = [{ value: NONE, label: this._t("own_plan") }, ...this._draft.day_types
       .filter((d) => d.id !== tab && this._src(room, d.id) !== tab)
-      .map((d) => ({ value: d.id, label: `Wie ${d.name}` }))];
+      .map((d) => ({ value: d.id, label: this._t("like", { name: d.name }) }))];
     const segs = points.map((p, i) => {
       const start = toMin(p.time), end = i + 1 < points.length ? toMin(points[i + 1].time) : 1440;
       const w = ((end - start) / 1440) * 100;
       return html`<div class="seg" style="width:${w}%;background:${tempColor(p.temp)}" title="${p.time} ${this._fmtT(p.temp)}">${w > 11 ? this._fmtT(p.temp) : ""}</div>`;
     });
     const marker = tab === st.today ? html`<div class="marker" style="left:${(toMin(st.time) / 1440) * 100}%"></div>` : nothing;
-    return html`<ha-card header="Heizplan">
+    return html`<ha-card .header=${this._t("schedule")}>
       <div class="card-content">
         <div class="row2">
-          ${this._select("Profil", tab, tabOptions, (v) => { if (v) this._tab = { ...this._tab, [room.id]: v }; })}
-          ${sameOptions.length > 1 ? this._select("Plan", linked ? room.same_as[tab] : "", sameOptions, (v) => this._setSameAs(room, tab, v)) : nothing}
+          ${this._select(this._t("profile"), tab, tabOptions, (v) => { if (v) this._tab = { ...this._tab, [room.id]: v }; })}
+          ${sameOptions.length > 1 ? this._select(this._t("plan"), linked ? room.same_as[tab] : "", sameOptions, (v) => this._setSameAs(room, tab, v)) : nothing}
         </div>
         <div class="timeline">${segs}${marker}</div>
         <div class="ticks"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>
-        ${linked ? html`<div class="secondary">${room.name} nutzt an „${this._dtName(tab)}“ den Plan von „${this._dtName(src)}“. Änderungen daran gelten auch hier.</div>` : html`
+        ${linked ? html`<div class="secondary">${this._t("linked_text", { room: room.name, profile: this._q(this._dtName(tab)), src: this._q(this._dtName(src)) })}</div>` : html`
           <div class="points">${points.map((p, i) => this._renderPoint(room, points, p, i))}</div>`}
       </div>
       <div class="card-actions">
         ${linked
-          ? html`<ha-button appearance="plain" @click=${() => { this._tab = { ...this._tab, [room.id]: src }; }}>Plan „${this._dtName(src)}“ bearbeiten</ha-button>`
+          ? html`<ha-button appearance="plain" @click=${() => { this._tab = { ...this._tab, [room.id]: src }; }}>${this._t("edit_plan", { profile: this._q(this._dtName(src)) })}</ha-button>`
           : html`<ha-button appearance="plain" @click=${() => this._addPoint(points)}>
-              <ha-svg-icon slot="start" .path=${mdiPlaylistPlus}></ha-svg-icon>Zeitpunkt</ha-button>
+              <ha-svg-icon slot="start" .path=${mdiPlaylistPlus}></ha-svg-icon>${this._t("time_point")}</ha-button>
             <ha-button appearance="plain" @click=${() => this._openCopyDialog(room, tab)}>
-              <ha-svg-icon slot="start" .path=${mdiContentCopy}></ha-svg-icon>Übernehmen</ha-button>`}
+              <ha-svg-icon slot="start" .path=${mdiContentCopy}></ha-svg-icon>${this._t("copy")}</ha-button>`}
       </div>
     </ha-card>`;
   }
@@ -667,7 +1000,7 @@ class HeatingControlCard extends LitElement {
       const t = (v || "").slice(0, 5);
       if (!/^\d\d:\d\d$/.test(t) || t === p.time) return;
       if (t === "00:00" || points.some((q, j) => j !== i && q.time === t)) {
-        this._toast("Uhrzeit ungültig oder schon vergeben");
+        this._toast(this._t("time_invalid"));
         this._draft = { ...this._draft };
         return;
       }
@@ -681,11 +1014,11 @@ class HeatingControlCard extends LitElement {
           .disabled=${first} .required=${true} @value-changed=${(e) => setTime(e.detail.value)}></ha-selector>
       </div>
       <div class="pt-temp" style="--pt-color:${tempColor(p.temp)}">
-        <ha-icon-button .path=${mdiMinus} label="Kälter" @click=${() => { p.temp = clamp(p.temp - STEP); this._changed(); }}></ha-icon-button>
+        <ha-icon-button .path=${mdiMinus} .label=${this._t("colder")} @click=${() => { p.temp = clamp(p.temp - STEP); this._changed(); }}></ha-icon-button>
         <span>${this._fmtT(p.temp)}</span>
-        <ha-icon-button .path=${mdiPlus} label="Wärmer" @click=${() => { p.temp = clamp(p.temp + STEP); this._changed(); }}></ha-icon-button>
+        <ha-icon-button .path=${mdiPlus} .label=${this._t("warmer")} @click=${() => { p.temp = clamp(p.temp + STEP); this._changed(); }}></ha-icon-button>
       </div>
-      ${first ? html`<span class="pt-del"></span>` : html`<ha-icon-button class="pt-del" .path=${mdiDeleteOutline} label="Zeitpunkt löschen"
+      ${first ? html`<span class="pt-del"></span>` : html`<ha-icon-button class="pt-del" .path=${mdiDeleteOutline} .label=${this._t("delete_point")}
         @click=${() => { points.splice(i, 1); this._changed(); }}></ha-icon-button>`}
     </div>`;
   }
@@ -719,63 +1052,63 @@ class HeatingControlCard extends LitElement {
     const climates = this._entities("climate").filter((id) => !used.has(id));
     const opt = (id) => ({ value: id, label: this._friendly(id) });
     const trvOptions = climates.filter((id) => id !== r.wall_thermostat).map(opt);
-    const wallOptions = [{ value: NONE, label: "Keins" }, ...climates.filter((id) => !r.climate_entities.includes(id)).map(opt)];
+    const wallOptions = [{ value: NONE, label: this._t("none") }, ...climates.filter((id) => !r.climate_entities.includes(id)).map(opt)];
     const temps = this._entities("sensor", (s) => s.attributes.device_class === "temperature"
       || ["°C", "°F"].includes(s.attributes.unit_of_measurement));
-    const sensorOptions = [{ value: NONE, label: "Temperatur der Heizkörperthermostate" },
+    const sensorOptions = [{ value: NONE, label: this._t("sensor_trv") },
       ...[...(r.wall_thermostat ? [r.wall_thermostat] : []), ...temps].map(opt)];
     const contacts = this._entities("binary_sensor", (s) =>
       ["window", "door", "opening", "garage_door"].includes(s.attributes.device_class));
     const winIds = [...new Set([...(r.window_sensors || []), ...contacts])];
     return html`
-      <ha-card header="Raum">
+      <ha-card .header=${this._t("room")}>
         <div class="card-content form">
-          <ha-selector .hass=${this.hass} label="Name" .selector=${{ text: {} }} .value=${r.name} .required=${true}
+          <ha-selector .hass=${this.hass} .label=${this._t("name")} .selector=${{ text: {} }} .value=${r.name} .required=${true}
             @value-changed=${(e) => { const v = (e.detail.value || "").trim(); if (v) { r.name = v; this._changed(); } }}></ha-selector>
         </div>
       </ha-card>
-      <ha-card header="Heizkörperthermostate">
+      <ha-card .header=${this._t("trvs")}>
         <div class="card-content form">
           ${trvOptions.length ? this._select("", r.climate_entities, trvOptions, (v) => {
             r.climate_entities = Array.isArray(v) ? v : []; this._changed();
-          }, { multiple: true, mode: "list" }) : html`<div class="secondary">Keine freien Thermostate gefunden.</div>`}
+          }, { multiple: true, mode: "list" }) : html`<div class="secondary">${this._t("no_free_trvs")}</div>`}
         </div>
       </ha-card>
-      <ha-card header="Temperatur">
+      <ha-card .header=${this._t("temperature")}>
         <div class="card-content form">
-          ${this._select("Wandthermostat", r.wall_thermostat || "", wallOptions, (v) => {
+          ${this._select(this._t("wall_thermostat"), r.wall_thermostat || "", wallOptions, (v) => {
             r.wall_thermostat = v || null;
             if (r.temp_sensor && r.temp_sensor.startsWith("climate.") && r.temp_sensor !== r.wall_thermostat) r.temp_sensor = null;
             this._changed();
           })}
-          <div class="secondary">Sollwert-Änderungen am Wandthermostat gelten bis zum nächsten Zeitblock.</div>
-          ${this._select("Raumtemperatur von", r.temp_sensor || "", sensorOptions, (v) => {
+          <div class="secondary">${this._t("wall_hint")}</div>
+          ${this._select(this._t("room_temp_from"), r.temp_sensor || "", sensorOptions, (v) => {
             r.temp_sensor = v || null; r.external_sensor = !!r.temp_sensor; this._changed();
           })}
         </div>
-        ${r.temp_sensor ? this._switchRow("Als externen Sensor an die Thermostate senden", "Zum Beispiel für SONOFF TRVZB",
+        ${r.temp_sensor ? this._switchRow(this._t("external_sensor"), this._t("external_hint"),
           r.external_sensor, (v) => { r.external_sensor = v; this._changed(); }) : nothing}
       </ha-card>
-      <ha-card header="Fensterkontakte">
+      <ha-card .header=${this._t("window_contacts")}>
         <div class="card-content form">
           ${winIds.length ? html`
-            <div class="secondary">Der Raum geht auf Frostschutz, solange ein Fenster offen ist.</div>
+            <div class="secondary">${this._t("window_contacts_hint")}</div>
             ${this._select("", r.window_sensors || [], winIds.map(opt), (v) => {
               r.window_sensors = Array.isArray(v) ? v : []; this._changed();
             }, { multiple: true, mode: "list" })}`
-          : html`<div class="secondary">Keine Fenster- oder Türkontakte gefunden. Ohne Kontakte kann die eigene Erkennung der Thermostate helfen (Einstellungen → Fenster).</div>`}
+          : html`<div class="secondary">${this._t("no_contacts")}</div>`}
         </div>
       </ha-card>
       <ha-card>
         <div class="card-actions danger-actions">
-          <ha-button variant="danger" appearance="plain" @click=${() => this._confirm(`Raum „${r.name}“ löschen?`,
-            "Der Raum wird mit allen Heizplänen gelöscht. Die Thermostate selbst bleiben unverändert.", "Löschen", () => {
+          <ha-button variant="danger" appearance="plain" @click=${() => this._confirm(this._t("delete_room_q", { room: r.name }),
+            this._t("delete_room_text"), this._t("delete"), () => {
               this._draft.rooms = this._draft.rooms.filter((x) => x !== r);
               this._editing = false;
               this._closeRoom();
               this._changed();
             })}>
-            <ha-svg-icon slot="start" .path=${mdiDeleteOutline}></ha-svg-icon>Raum löschen</ha-button>
+            <ha-svg-icon slot="start" .path=${mdiDeleteOutline}></ha-svg-icon>${this._t("delete_room")}</ha-button>
         </div>
       </ha-card>`;
   }
@@ -789,57 +1122,62 @@ class HeatingControlCard extends LitElement {
       id === d.workday_entity || this.hass.entities?.[id]?.platform === "workday");
     const dtOptions = d.day_types.map((t) => ({ value: t.id, label: t.name }));
     return html`
-      <ha-card header="Allgemein">
-        ${this._switchRow("Heizungssteuerung aktiv", "Aus: Heating Control stellt keine Thermostate mehr.",
+      <ha-card .header=${this._t("general")}>
+        ${this._switchRow(this._t("active"), this._t("active_hint"),
           d.enabled, (v) => { d.enabled = v; this._changed(); })}
       </ha-card>
-      <ha-card header="Räume">
+      <ha-card .header=${this._t("rooms")}>
         <ha-md-list>
           ${d.rooms.map((r) => html`<ha-md-list-item type="button" @click=${() => this._openRoom(r.id)}>
             <ha-svg-icon slot="start" .path=${mdiRadiator}></ha-svg-icon>
             <span slot="headline">${r.name}</span>
-            <span slot="supporting-text">${r.climate_entities.length} Thermostat${r.climate_entities.length === 1 ? "" : "e"}${r.wall_thermostat ? " · Wandthermostat" : ""}${r.temp_sensor ? " · Sensor" : ""}${(r.window_sensors || []).length ? " · Fensterkontakt" : ""}</span>
+            <span slot="supporting-text">${[
+              this._t(r.climate_entities.length === 1 ? "thermostat_one" : "thermostat_many", { n: r.climate_entities.length }),
+              ...(r.wall_thermostat ? [this._t("wall_thermostat")] : []),
+              ...(r.temp_sensor ? [this._t("sensor")] : []),
+              ...((r.window_sensors || []).length ? [this._t("window_contact")] : []),
+            ].join(" · ")}</span>
             <ha-icon-next slot="end"></ha-icon-next>
           </ha-md-list-item>`)}
         </ha-md-list>
         <div class="card-actions">
           <ha-button appearance="plain" @click=${() => this._openNameDialog("room")}>
-            <ha-svg-icon slot="start" .path=${mdiHomePlus}></ha-svg-icon>Raum hinzufügen</ha-button>
+            <ha-svg-icon slot="start" .path=${mdiHomePlus}></ha-svg-icon>${this._t("add_room")}</ha-button>
         </div>
       </ha-card>
-      <ha-card header="Profile">
+      <ha-card .header=${this._t("profiles")}>
         <ha-md-list>
           ${d.day_types.map((t, i) => html`<ha-md-list-item type="button" @click=${() => this._openNameDialog("rename", i)}>
             <span slot="headline">${t.name}</span>
-            <span slot="supporting-text">${WEEKDAYS.filter((w) => d.week[w] === t.id).map((w) => WEEKDAY_LABELS[w].slice(0, 2)).join(", ") || "an keinem Wochentag"}</span>
-            ${d.day_types.length > 1 ? html`<ha-icon-button slot="end" .path=${mdiDeleteOutline} label="Profil löschen"
+            <span slot="supporting-text">${WEEKDAYS.filter((w) => d.week[w] === t.id).map((w) => this._wd(w).slice(0, 2)).join(", ") || this._t("no_weekday")}</span>
+            ${d.day_types.length > 1 ? html`<ha-icon-button slot="end" .path=${mdiDeleteOutline} .label=${this._t("delete_profile")}
               @click=${(e) => { e.stopPropagation(); this._deleteDayType(i); }}></ha-icon-button>` : nothing}
           </ha-md-list-item>`)}
         </ha-md-list>
         <div class="card-actions">
           <ha-button appearance="plain" @click=${() => this._openNameDialog("daytype")}>
-            <ha-svg-icon slot="start" .path=${mdiPlus}></ha-svg-icon>Profil hinzufügen</ha-button>
+            <ha-svg-icon slot="start" .path=${mdiPlus}></ha-svg-icon>${this._t("add_profile")}</ha-button>
         </div>
       </ha-card>
-      <ha-card header="Feiertage">
+      <ha-card .header=${this._t("holidays")}>
         <div class="card-content form">
-          ${this._select("Arbeitstag-Sensor (Integration „Workday“)", d.workday_entity || "",
-            [{ value: NONE, label: "Kein Feiertagssensor" }, ...binaries.map((id) => ({ value: id, label: this._friendly(id) }))],
+          ${this._select(this._t("workday_sensor"), d.workday_entity || "",
+            [{ value: NONE, label: this._t("no_holiday_sensor") }, ...binaries.map((id) => ({ value: id, label: this._friendly(id) }))],
             (v) => { d.workday_entity = v || null; this._changed(); })}
-          ${binaries.length ? nothing : html`<div class="secondary">Noch kein Workday-Sensor vorhanden. Unter Einstellungen → Geräte & Dienste die Integration „Workday“ hinzufügen (Deutschland, Region z. B. Bayern oder Augsburg).</div>`}
-          ${this._select("An Feiertagen (Mo–Fr) gilt", d.holiday_day_type, dtOptions,
+          ${binaries.length ? nothing : html`<div class="secondary">${this._t("no_workday")}</div>`}
+          ${this._select(this._t("holiday_profile"), d.holiday_day_type, dtOptions,
             (v) => { if (v) { d.holiday_day_type = v; this._changed(); } })}
         </div>
       </ha-card>
-      <ha-card header="Fenster">
-        ${this._switchRow("Eigene Fenstererkennung der Thermostate", "SONOFF TRVZB erkennt einen Temperatursturz am Heizkörper",
+      <ha-card .header=${this._t("window")}>
+        ${this._switchRow(this._t("trv_detection"), this._t("trv_detection_hint"),
           d.trv_window_detection, (v) => { d.trv_window_detection = v; this._changed(); })}
         <div class="card-content form">
-          <ha-selector .hass=${this.hass} label="Temperatur bei offenem Fenster" helper="Nur mit Fensterkontakten"
+          <ha-selector .hass=${this.hass} .label=${this._t("window_temp")} .helper=${this._t("window_temp_hint")}
             .selector=${{ number: { min: MIN_T, max: MAX_T, step: STEP, mode: "box", unit_of_measurement: this._unit } }}
             .value=${d.window_temp ?? 7}
             @value-changed=${(e) => { const v = num(e.detail.value); if (v != null && v >= MIN_T && v <= MAX_T) { d.window_temp = v; this._changed(); } }}></ha-selector>
-          <ha-selector .hass=${this.hass} label="Verzögerung, bis ein offenes Fenster zählt"
+          <ha-selector .hass=${this.hass} .label=${this._t("window_delay")}
             .selector=${{ number: { min: 0, max: 600, step: 10, mode: "box", unit_of_measurement: "s" } }}
             .value=${d.window_delay ?? 60}
             @value-changed=${(e) => { const v = num(e.detail.value); if (v != null && v >= 0 && v <= 600) { d.window_delay = v; this._changed(); } }}></ha-selector>
@@ -850,7 +1188,7 @@ class HeatingControlCard extends LitElement {
   _deleteDayType(i) {
     const d = this._draft;
     const gone = d.day_types[i];
-    this._confirm(`Profil „${gone.name}“ löschen?`, "Das Profil wird mit allen zugehörigen Heizplänen gelöscht.", "Löschen", () => {
+    this._confirm(this._t("delete_profile_q", { name: gone.name }), this._t("delete_profile_text"), this._t("delete"), () => {
       d.day_types.splice(i, 1);
       const fallback = d.day_types[0].id;
       for (const w of WEEKDAYS) if (d.week[w] === gone.id) d.week[w] = fallback;
@@ -875,7 +1213,7 @@ class HeatingControlCard extends LitElement {
   }
 
   _openNameDialog(mode, index) {
-    const titles = { room: "Raum hinzufügen", daytype: "Profil hinzufügen", rename: "Profil umbenennen" };
+    const titles = { room: this._t("add_room"), daytype: this._t("add_profile"), rename: this._t("rename_profile") };
     const value = mode === "rename" ? this._draft.day_types[index].name : "";
     this._dialog = { kind: "name", mode, index, title: titles[mode], value };
   }
@@ -885,23 +1223,23 @@ class HeatingControlCard extends LitElement {
     start.setSeconds(0, 0);
     const end = new Date(start.getTime() + 7 * 864e5);
     const away = this._draft.day_types.find((d) => d.id === "abwesend") || this._draft.day_types[0];
-    this._dialog = { kind: "period", title: "Zeitraum planen", start: localKey(start), end: localKey(end), day_type: away.id };
+    this._dialog = { kind: "period", title: this._t("plan_period"), start: localKey(start), end: localKey(end), day_type: away.id };
   }
 
   _openTodayDialog() {
-    this._dialog = { kind: "today", title: "Profil für heute" };
+    this._dialog = { kind: "today", title: this._t("profile_today") };
   }
 
   _openWeekDialog() {
-    this._dialog = { kind: "week", title: "Wochenplan", week: { ...this._draft.week } };
+    this._dialog = { kind: "week", title: this._t("week"), week: { ...this._draft.week } };
   }
 
   _openCopyDialog(room, tab) {
     const options = [
-      ...this._draft.day_types.filter((d) => d.id !== tab).map((d) => ({ value: `t:${d.id}`, label: `Profil ${d.name} (${room.name})` })),
-      ...this._draft.rooms.filter((r) => r.id !== room.id).map((r) => ({ value: `r:${r.id}`, label: `${this._dtName(tab)} aus ${r.name}` })),
+      ...this._draft.day_types.filter((d) => d.id !== tab).map((d) => ({ value: `t:${d.id}`, label: this._t("copy_profile_opt", { profile: d.name, room: room.name }) })),
+      ...this._draft.rooms.filter((r) => r.id !== room.id).map((r) => ({ value: `r:${r.id}`, label: this._t("copy_room_opt", { profile: this._dtName(tab), room: r.name }) })),
     ];
-    this._dialog = { kind: "copy", title: `Plan „${this._dtName(tab)}“ übernehmen`, room, tab, options, value: options[0]?.value || "" };
+    this._dialog = { kind: "copy", title: this._t("copy_title", { profile: this._dtName(tab) }), room, tab, options, value: options[0]?.value || "" };
   }
 
   _closeDialog() { this._dialog = null; }
@@ -935,7 +1273,7 @@ class HeatingControlCard extends LitElement {
       return;
     }
     if (g.kind === "period") {
-      if (!g.start || !g.end || g.end <= g.start) { this._toast("Das Ende muss nach dem Beginn liegen"); return; }
+      if (!g.start || !g.end || g.end <= g.start) { this._toast(this._t("end_after_start")); return; }
       this._ws({ type: "heating_control/set_period", start: g.start, end: g.end, day_type: g.day_type })
         .then((ok) => { if (ok) this._dialog = null; });
       return;
@@ -975,49 +1313,49 @@ class HeatingControlCard extends LitElement {
     const g = this._dialog;
     if (!g) return nothing;
     const upd = (k) => (e) => { this._dialog = { ...this._dialog, [k]: e.detail ? e.detail.value : e.target.value }; };
-    let content, confirm = "Speichern", danger = false, noActions = false;
+    let content, confirm = this._t("save"), danger = false, noActions = false;
     if (g.kind === "confirm") {
       content = html`<p>${g.text}</p>`;
       confirm = g.confirmText;
       danger = true;
     } else if (g.kind === "name") {
-      content = html`<ha-selector .hass=${this.hass} label="Name" .selector=${{ text: {} }} .value=${g.value}
+      content = html`<ha-selector .hass=${this.hass} .label=${this._t("name")} .selector=${{ text: {} }} .value=${g.value}
         @value-changed=${upd("value")} @keydown=${(e) => e.key === "Enter" && this._submitDialog()}></ha-selector>
-        ${g.mode === "daytype" ? html`<p class="secondary">Ein neues Profil startet in jedem Raum als Kopie des heutigen Heizplans.</p>` : nothing}`;
-      confirm = g.mode === "rename" ? "Speichern" : "Hinzufügen";
+        ${g.mode === "daytype" ? html`<p class="secondary">${this._t("new_profile_hint")}</p>` : nothing}`;
+      confirm = g.mode === "rename" ? this._t("save") : this._t("add");
     } else if (g.kind === "period") {
       content = html`
-        <p class="secondary">Während des Zeitraums gilt das gewählte Profil in allen Räumen, danach wieder der normale Plan.</p>
-        ${this._select("Profil", g.day_type, this._draft.day_types.map((t) => ({ value: t.id, label: t.name })), (v) => { if (v) this._dialog = { ...this._dialog, day_type: v }; })}
-        ${this._dateTime("Von", "start", g.start)}
-        ${this._dateTime("Bis", "end", g.end)}`;
+        <p class="secondary">${this._t("period_hint")}</p>
+        ${this._select(this._t("profile"), g.day_type, this._draft.day_types.map((t) => ({ value: t.id, label: t.name })), (v) => { if (v) this._dialog = { ...this._dialog, day_type: v }; })}
+        ${this._dateTime(this._t("from"), "start", g.start)}
+        ${this._dateTime(this._t("to"), "end", g.end)}`;
     } else if (g.kind === "today") {
       const st = this._data.status;
-      content = html`<p class="secondary">Gilt nur heute bis Mitternacht, danach wieder der Wochenplan.</p>
+      content = html`<p class="secondary">${this._t("today_hint")}</p>
         <ha-md-list class="pick">${this._draft.day_types.map((t) => html`<ha-md-list-item type="button"
             @click=${() => { this._dialog = null; if (t.id !== st.today) this._ws({ type: "heating_control/set_today", day_type: t.id }); }}>
           <span slot="headline">${t.name}</span>
-          ${t.id === st.planned ? html`<span slot="supporting-text">${st.holiday ? "Feiertag" : "Laut Wochenplan"}</span>` : nothing}
+          ${t.id === st.planned ? html`<span slot="supporting-text">${st.holiday ? this._t("holiday") : this._t("by_week")}</span>` : nothing}
           ${t.id === st.today ? html`<ha-svg-icon slot="end" class="checked" .path=${mdiCheck}></ha-svg-icon>` : nothing}
         </ha-md-list-item>`)}</ha-md-list>`;
       noActions = true;
     } else if (g.kind === "week") {
-      content = html`<p class="secondary">Standardprofil je Wochentag. Tippe in jeder Spalte das Profil an, das an diesem Tag gilt.</p>
+      content = html`<p class="secondary">${this._t("week_hint")}</p>
         ${this._weekMatrix(g.week, null, true, (w, id) => { this._dialog = { ...g, week: { ...g.week, [w]: id } }; })}`;
     } else if (g.kind === "copy") {
-      content = html`${this._select("Quelle", g.value, g.options, (v) => { this._dialog = { ...this._dialog, value: v }; })}
-        <p class="secondary">Der bisherige Plan wird ersetzt.</p>`;
-      confirm = "Übernehmen";
+      content = html`${this._select(this._t("source"), g.value, g.options, (v) => { this._dialog = { ...this._dialog, value: v }; })}
+        <p class="secondary">${this._t("replace_hint")}</p>`;
+      confirm = this._t("copy");
     }
     return html`<div class="scrim" @click=${() => this._closeDialog()}></div>
       <dialog @keydown=${(e) => e.key === "Escape" && this._closeDialog()} @close=${() => this._closeDialog()} @cancel=${(e) => { e.preventDefault(); this._closeDialog(); }}>
       <div class="dlg-head">
         <h2>${g.title}</h2>
-        <ha-icon-button .path=${mdiClose} label="Schließen" @click=${() => this._closeDialog()}></ha-icon-button>
+        <ha-icon-button .path=${mdiClose} .label=${this._t("close")} @click=${() => this._closeDialog()}></ha-icon-button>
       </div>
       <div class="dlg-content">${content}</div>
       ${noActions ? html`<div class="dlg-end"></div>` : html`<div class="dlg-actions">
-        <ha-button appearance="plain" @click=${() => this._closeDialog()}>Abbrechen</ha-button>
+        <ha-button appearance="plain" @click=${() => this._closeDialog()}>${this._t("cancel")}</ha-button>
         <ha-button appearance="filled" variant=${danger ? "danger" : "brand"} @click=${() => this._submitDialog()}>${confirm}</ha-button>
       </div>`}
     </dialog>`;
@@ -1178,7 +1516,7 @@ if (!window.customElements.get("heating-control-card")) {
   window.customCards.push({
     type: "heating-control-card",
     name: "Heating Control",
-    description: "Heizpläne pro Raum mit Profilen (Büro, Homeoffice, …)",
+    description: hcLocalize(document.querySelector("home-assistant")?.hass, "card_description"),
     preview: false,
   });
 }

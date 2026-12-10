@@ -10,6 +10,261 @@
       "single_instance_allowed": "Heating Control ist bereits eingerichtet."
     }
   },
+  "entity": {
+    "binary_sensor": {
+      "period": {
+        "name": "Urlaub",
+        "state_attributes": {
+          "kommende_zeitraeume": {
+            "name": "Kommende Zeiträume"
+          },
+          "beginn": {
+            "name": "Beginn"
+          },
+          "ende": {
+            "name": "Ende"
+          },
+          "profil": {
+            "name": "Profil"
+          }
+        }
+      }
+    },
+    "select": {
+      "today": {
+        "name": "Tagestyp heute",
+        "state_attributes": {
+          "laut_wochenplan": {
+            "name": "Laut Wochenplan"
+          },
+          "manuell_geaendert": {
+            "name": "Manuell geändert"
+          },
+          "feiertag": {
+            "name": "Feiertag"
+          }
+        }
+      },
+      "week_mon": {
+        "name": "Wochenplan Montag"
+      },
+      "week_tue": {
+        "name": "Wochenplan Dienstag"
+      },
+      "week_wed": {
+        "name": "Wochenplan Mittwoch"
+      },
+      "week_thu": {
+        "name": "Wochenplan Donnerstag"
+      },
+      "week_fri": {
+        "name": "Wochenplan Freitag"
+      },
+      "week_sat": {
+        "name": "Wochenplan Samstag"
+      },
+      "week_sun": {
+        "name": "Wochenplan Sonntag"
+      }
+    },
+    "sensor": {
+      "room_target": {
+        "name": "{room} Sollwert",
+        "state_attributes": {
+          "tagestyp": {
+            "name": "Tagestyp"
+          },
+          "laut_plan": {
+            "name": "Laut Plan"
+          },
+          "manuell": {
+            "name": "Manuell"
+          },
+          "fenster_offen": {
+            "name": "Fenster offen"
+          },
+          "block_seit": {
+            "name": "Block seit"
+          },
+          "naechste_aenderung": {
+            "name": "Nächste Änderung"
+          },
+          "naechster_sollwert": {
+            "name": "Nächster Sollwert"
+          },
+          "raumtemperatur": {
+            "name": "Raumtemperatur"
+          }
+        }
+      }
+    },
+    "switch": {
+      "enabled": {
+        "name": "Aktiv"
+      }
+    }
+  },
+  "exceptions": {
+    "not_loaded": {
+      "message": "Heating Control ist nicht eingerichtet"
+    },
+    "unknown_profile": {
+      "message": "Unbekanntes Profil: {profile}"
+    },
+    "unknown_day_type": {
+      "message": "Unbekanntes Profil: {day_type}"
+    },
+    "unknown_room": {
+      "message": "Unbekannter Raum"
+    },
+    "invalid_weekday_or_day_type": {
+      "message": "Ungültiger Wochentag oder ungültiges Profil"
+    },
+    "start_missing": {
+      "message": "Beginn: Datum und Uhrzeit fehlen"
+    },
+    "start_invalid": {
+      "message": "Beginn: ungültiges Datum oder ungültige Uhrzeit"
+    },
+    "end_missing": {
+      "message": "Ende: Datum und Uhrzeit fehlen"
+    },
+    "end_invalid": {
+      "message": "Ende: ungültiges Datum oder ungültige Uhrzeit"
+    },
+    "end_before_start": {
+      "message": "Das Ende muss nach dem Beginn liegen"
+    },
+    "end_in_past": {
+      "message": "Das Ende liegt in der Vergangenheit"
+    },
+    "periods_overlap": {
+      "message": "Zeiträume dürfen sich nicht überschneiden"
+    },
+    "too_many_periods": {
+      "message": "Höchstens {max} Zeiträume erlaubt"
+    },
+    "invalid_period": {
+      "message": "Ungültiger Zeitraum"
+    },
+    "no_running_period": {
+      "message": "Es läuft gerade kein Zeitraum"
+    },
+    "no_period_with_start": {
+      "message": "Kein Zeitraum mit diesem Beginn"
+    },
+    "invalid_time": {
+      "message": "Ungültige Uhrzeit: {value}"
+    },
+    "day_type_id_invalid": {
+      "message": "Ungültige ID für Profil: {value}"
+    },
+    "room_id_invalid": {
+      "message": "Ungültige ID für Raum: {value}"
+    },
+    "day_type_name_missing": {
+      "message": "Name für Profil fehlt"
+    },
+    "room_name_missing": {
+      "message": "Name für Raum fehlt"
+    },
+    "day_type_name_length": {
+      "message": "Name für Profil muss 1–40 Zeichen lang sein"
+    },
+    "room_name_length": {
+      "message": "Name für Raum muss 1–40 Zeichen lang sein"
+    },
+    "points_count": {
+      "message": "{where}: 1–{max} Schaltpunkte erlaubt"
+    },
+    "invalid_point": {
+      "message": "{where}: ungültiger Schaltpunkt"
+    },
+    "invalid_temperature": {
+      "message": "{where}: ungültige Temperatur"
+    },
+    "temperature_range": {
+      "message": "{where}: Temperatur muss zwischen {min} und {max} °C liegen"
+    },
+    "duplicate_time": {
+      "message": "{where}: doppelte Uhrzeit"
+    },
+    "first_point_midnight": {
+      "message": "{where}: der erste Schaltpunkt muss um 00:00 liegen"
+    },
+    "invalid_same_as": {
+      "message": "{room}: ungültige Angabe „wie Profil“"
+    },
+    "same_as_loop": {
+      "message": "{room}: „wie Profil“ verweist im Kreis"
+    },
+    "config_not_object": {
+      "message": "Konfiguration muss ein Objekt sein"
+    },
+    "day_types_count": {
+      "message": "1–{max} Profile erlaubt"
+    },
+    "invalid_day_type": {
+      "message": "Ungültiges Profil"
+    },
+    "day_type_ids_unique": {
+      "message": "Profil-IDs müssen eindeutig sein"
+    },
+    "day_type_names_unique": {
+      "message": "Profilnamen müssen eindeutig sein"
+    },
+    "week_missing": {
+      "message": "Wochenplan fehlt"
+    },
+    "week_unknown_day_type": {
+      "message": "Wochenplan: unbekanntes Profil für {weekday}"
+    },
+    "holiday_unknown_day_type": {
+      "message": "Feiertag: unbekanntes Profil"
+    },
+    "workday_not_binary_sensor": {
+      "message": "Arbeitstag-Sensor muss ein binary_sensor sein"
+    },
+    "window_temp_not_number": {
+      "message": "Fenster-Temperatur ist keine Zahl"
+    },
+    "window_temp_range": {
+      "message": "Fenster-Temperatur muss zwischen {min} und {max} °C liegen"
+    },
+    "window_delay_not_number": {
+      "message": "Fenster-Verzögerung ist keine Zahl"
+    },
+    "window_delay_range": {
+      "message": "Fenster-Verzögerung muss zwischen 0 und {max} Sekunden liegen"
+    },
+    "too_many_rooms": {
+      "message": "Höchstens {max} Räume erlaubt"
+    },
+    "invalid_room": {
+      "message": "Ungültiger Raum"
+    },
+    "room_ids_unique": {
+      "message": "Raum-IDs müssen eindeutig sein"
+    },
+    "room_climate_only": {
+      "message": "{room}: nur climate-Entitäten erlaubt"
+    },
+    "room_invalid_schedules": {
+      "message": "{room}: ungültige Zeitpläne"
+    },
+    "room_temp_sensor_domain": {
+      "message": "{room}: Temperatursensor muss sensor.* oder climate.* sein"
+    },
+    "room_window_sensors_domain": {
+      "message": "{room}: Fensterkontakte müssen binary_sensor-Entitäten sein"
+    },
+    "room_wall_thermostat_domain": {
+      "message": "{room}: Wandthermostat muss eine climate-Entität sein"
+    },
+    "room_wall_thermostat_is_trv": {
+      "message": "{room}: Wandthermostat darf nicht zugleich Heizkörperthermostat sein"
+    }
+  },
   "services": {
     "set_period": {
       "name": "Zeitraum festlegen",

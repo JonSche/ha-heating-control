@@ -17,6 +17,13 @@ def auto_enable_custom_integrations(enable_custom_integrations):
     yield
 
 
+@pytest.fixture(autouse=True)
+def german(hass):
+    """Die Tests laufen wie beim Nutzer auf Deutsch (Entitätsnamen, Profilnamen, Seitenleiste)."""
+    hass.config.language = "de"
+    yield
+
+
 CLIMATE_ATTRS = {
     "hvac_modes": ["off", "heat"],
     "min_temp": 4.0,

@@ -73,11 +73,16 @@ def test_validation_rules():
         validate_config(cfg)
 
     cfg["rooms"] = [room(schedules={"buero": [{"time": "00:00", "temp": 2}]})]
-    with pytest.raises(ConfigError, match="Temperatur"):
+    with pytest.raises(ConfigError, match="temperature") as err:
         validate_config(cfg)
+    # Fehler tragen einen Übersetzungsschlüssel, der deutsche Text kommt aus translations/de.json
+    assert err.value.key == "temperature_range"
+    assert err.value.message("de") == "Wohnzimmer / buero: Temperatur muss zwischen 4 und 35 °C liegen"
+    assert err.value.message("de-AT").startswith("Wohnzimmer / buero: Temperatur")
+    assert err.value.message("fr") == str(err.value)
 
     cfg["rooms"] = [room(wall_thermostat="climate.trv_wz")]
-    with pytest.raises(ConfigError, match="Wandthermostat"):
+    with pytest.raises(ConfigError, match="wall thermostat"):
         validate_config(cfg)
 
     cfg["rooms"] = [
@@ -239,7 +244,7 @@ def test_same_as_validation():
     assert validate_config(cfg)["rooms"][0]["same_as"] == {}
 
     cfg["rooms"] = [room(same_as={"homeoffice": "buero", "buero": "homeoffice"})]
-    with pytest.raises(ConfigError, match="Kreis"):
+    with pytest.raises(ConfigError, match="loop"):
         validate_config(cfg)
     cfg["rooms"] = [room(same_as=["buero"])]
     with pytest.raises(ConfigError):
@@ -992,3 +997,86 @@ async def test_trv_window_detection_switch_turned_on(hass, freezer, fake):
     await manager.async_evaluate(force=True)
     await hass.async_block_till_done()
     assert turned_on == [switch.entity_id]
+
+
+async def test_english(hass, freezer, fake, hass_ws_client):
+    """Mit HA auf Englisch: englische Entitäts- und Profilnamen, Seitenleiste „Heating“,
+    Fehler mit Übersetzungsschlüssel."""
+    from unittest.mock import patch
+
+    from homeassistant.components import frontend
+    from homeassistant.exceptions import ServiceValidationError
+
+    hass.config.language = "en"
+    hass.config.components.add("frontend")
+    registered: list[dict] = []
+
+    async def fake_register(hass_, **kwargs):
+        registered.append(kwargs)
+        hass_.data.setdefault(frontend.DATA_PANELS, {})[kwargs["frontend_url_path"]] = object()
+
+    fake.add_climate("climate.trv_wz")
+    client = await hass_ws_client(hass)
+    await hass.config.async_set_time_zone("Europe/Berlin")
+    freezer.move_to(MONDAY_0530)
+    entry = MockConfigEntry(domain=DOMAIN, title="Heating Control", data={})
+    entry.add_to_hass(hass)
+    with patch("homeassistant.components.panel_custom.async_register_panel", fake_register):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    assert registered[0]["sidebar_title"] == "Heating"
+    manager = entry.runtime_data
+    # Neue Installation: Standardprofile auf Englisch, IDs unverändert
+    assert [d["name"] for d in manager.config["day_types"]] == ["Office", "Home office", "Weekend", "Away"]
+    cfg = dict(manager.config)
+    cfg["rooms"] = [room(name="Living room")]
+    await manager.async_save_config(cfg)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("select.heating_control_profile_today").state == "Office"
+    assert hass.states.get("select.heating_control_weekly_schedule_monday") is not None
+    assert hass.states.get("switch.heating_control_active").state == "on"
+    assert hass.states.get("binary_sensor.heating_control_vacation").state == "off"
+    sensor = hass.states.get("sensor.heating_control_living_room_target_temperature")
+    assert sensor.attributes["friendly_name"] == "Heating Control Living room target temperature"
+
+    # Raum umbenennen → Name des Sensors folgt (gleiche Entität)
+    manager = entry.runtime_data  # nach dem Neuladen (Raum hinzugefügt) ein neuer Manager
+    cfg = dict(manager.config)
+    cfg["rooms"] = [{**manager.config["rooms"][0], "name": "Lounge"}]
+    await manager.async_save_config(cfg)
+    await hass.async_block_till_done()
+    sensor = hass.states.get("sensor.heating_control_living_room_target_temperature")
+    assert sensor.attributes["friendly_name"] == "Heating Control Lounge target temperature"
+
+    # Dienst ohne Profil nimmt „Away“ (ID abwesend); Fehler mit Übersetzungsschlüssel
+    await hass.services.async_call(
+        DOMAIN, "set_period", {"start": "2026-12-07 06:00:00", "end": "2026-12-07 09:00:00"}, blocking=True
+    )
+    assert manager.config["periods"][0]["day_type"] == "abwesend"
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            DOMAIN, "set_period",
+            {"start": "2026-12-08 06:00:00", "end": "2026-12-08 09:00:00", "profile": "Nowhere"},
+            blocking=True,
+        )
+    assert err.value.translation_key == "unknown_profile"
+    assert err.value.translation_placeholders == {"profile": "Nowhere"}
+    assert str(err.value) == "Unknown profile: Nowhere"
+
+    await client.send_json_auto_id({"type": "heating_control/clear_period", "start": "2026-12-09T06:00"})
+    msg = await client.receive_json()
+    assert not msg["success"]
+    assert msg["error"]["message"] == "No period with this start"
+    assert msg["error"]["translation_key"] == "no_period_with_start"
+    assert msg["error"]["translation_domain"] == DOMAIN
+
+
+async def test_german_error_text_over_websocket(hass, freezer, fake, hass_ws_client):
+    fake.add_climate("climate.trv_wz")
+    client = await hass_ws_client(hass)
+    await setup(hass, freezer, [room()])
+    await client.send_json_auto_id({"type": "heating_control/clear_period"})
+    msg = await client.receive_json()
+    assert msg["error"]["message"] == "Es läuft gerade kein Zeitraum"
+    assert msg["error"]["translation_key"] == "no_running_period"

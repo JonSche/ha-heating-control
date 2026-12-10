@@ -24,7 +24,9 @@ class HeatingControlEntity(Entity):
             identifiers={(DOMAIN, manager.entry.entry_id)},
             name="Heating Control",
             manufacturer="Heating Control",
-            model="Heizpläne mit Tagestypen",
+            model="Heizpläne mit Tagestypen"
+            if manager.hass.config.language.lower().startswith("de")
+            else "Heating schedules with profiles",
             sw_version=VERSION,
             entry_type=DeviceEntryType.SERVICE,
         )

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import copy
+import json
 import re
 from datetime import date, datetime
+from pathlib import Path
 from typing import Any
 
 WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
@@ -29,6 +31,14 @@ DEFAULT_DAY_TYPES = [
     {"id": "wochenende", "name": "Wochenende"},
     {"id": "abwesend", "name": "Abwesend"},
 ]
+
+# Namen der Standardprofile für andere Sprachen (die IDs bleiben gleich)
+DEFAULT_DAY_TYPE_NAMES = {
+    "en": {"buero": "Office", "homeoffice": "Home office", "wochenende": "Weekend", "abwesend": "Away"},
+}
+
+# Profil, das ein Zeitraum ohne Angabe bekommt
+AWAY_DAY_TYPE = "abwesend"
 
 DEFAULT_WEEK = {
     "mon": "buero",
@@ -64,21 +74,74 @@ DEFAULT_ROOM_SCHEDULES: dict[str, list[dict[str, Any]]] = {
 FALLBACK_SCHEDULE = [{"time": "00:00", "temp": 18.0}]
 
 
+TRANSLATIONS_DIR = Path(__file__).parent / "translations"
+
+
+def _load_exception_texts() -> dict[str, dict[str, str]]:
+    """Fehlertexte (Abschnitt „exceptions“) aus translations/*.json.
+
+    Wird beim Import geladen (HA importiert im Hintergrund), damit später im Event-Loop
+    keine Datei gelesen werden muss.
+    """
+    texts: dict[str, dict[str, str]] = {}
+    for path in TRANSLATIONS_DIR.glob("*.json"):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            texts[path.stem] = {k: v["message"] for k, v in data.get("exceptions", {}).items()}
+        except (OSError, ValueError, AttributeError, KeyError, TypeError):
+            continue
+    return texts
+
+
+EXCEPTION_TEXTS = _load_exception_texts()
+
+
+def base_language(language: str | None) -> str:
+    """'de-AT' → 'de'; Sprachen ohne Übersetzung fallen auf Englisch zurück."""
+    lang = (language or "en").split("-")[0].split("_")[0].lower()
+    return lang if lang in EXCEPTION_TEXTS else "en"
+
+
+def exception_message(key: str, placeholders: dict[str, str], language: str = "en") -> str:
+    """Fehlertext in der Sprache, sonst Englisch, sonst der Schlüssel selbst."""
+    text = (
+        EXCEPTION_TEXTS.get(base_language(language), {}).get(key)
+        or EXCEPTION_TEXTS.get("en", {}).get(key)
+        or key
+    )
+    try:
+        return text.format(**placeholders)
+    except (KeyError, IndexError, ValueError):
+        return text
+
+
 class ConfigError(ValueError):
-    """Ungültige Konfiguration."""
+    """Ungültige Konfiguration.
+
+    Trägt einen Übersetzungsschlüssel (strings.json → exceptions) und Platzhalter, damit
+    Dienste und Karte die Meldung in der Sprache des Nutzers zeigen. str() ist Englisch.
+    """
+
+    def __init__(self, key: str, **placeholders: Any) -> None:
+        self.key = key
+        self.placeholders = {k: str(v) for k, v in placeholders.items()}
+        super().__init__(exception_message(key, self.placeholders))
+
+    def message(self, language: str | None) -> str:
+        return exception_message(self.key, self.placeholders, language or "en")
 
 
 PERIOD_FORMAT = "%Y-%m-%dT%H:%M"
 
 
-def parse_period_time(value: Any, what: str = "Zeitpunkt") -> str:
-    """Normalisiert 'JJJJ-MM-TTTHH:MM' (lokale Zeit) und prüft es."""
+def parse_period_time(value: Any, which: str = "start") -> str:
+    """Normalisiert 'JJJJ-MM-TTTHH:MM' (lokale Zeit) und prüft es. `which`: start oder end."""
     if not isinstance(value, str):
-        raise ConfigError(f"{what}: Datum und Uhrzeit fehlen")
+        raise ConfigError(f"{which}_missing")
     try:
         return datetime.strptime(value[:16], PERIOD_FORMAT).strftime(PERIOD_FORMAT)
     except ValueError as err:
-        raise ConfigError(f"{what}: ungültiges Datum oder ungültige Uhrzeit") from err
+        raise ConfigError(f"{which}_invalid") from err
 
 
 def validate_periods(raw: Any, day_type_ids: set[str]) -> list[dict[str, str]]:
@@ -86,22 +149,22 @@ def validate_periods(raw: Any, day_type_ids: set[str]) -> list[dict[str, str]]:
     if raw in (None, ""):
         return []
     if not isinstance(raw, list) or len(raw) > MAX_PERIODS:
-        raise ConfigError(f"Höchstens {MAX_PERIODS} Zeiträume erlaubt")
+        raise ConfigError("too_many_periods", max=MAX_PERIODS)
     periods = []
     for item in raw:
         if not isinstance(item, dict):
-            raise ConfigError("Ungültiger Zeitraum")
-        start = parse_period_time(item.get("start"), "Beginn")
-        end = parse_period_time(item.get("end"), "Ende")
+            raise ConfigError("invalid_period")
+        start = parse_period_time(item.get("start"), "start")
+        end = parse_period_time(item.get("end"), "end")
         if end <= start:
-            raise ConfigError("Das Ende muss nach dem Beginn liegen")
+            raise ConfigError("end_before_start")
         if item.get("day_type") not in day_type_ids:
             continue
         periods.append({"start": start, "end": end, "day_type": item["day_type"]})
     periods.sort(key=lambda p: p["start"])
     for before, after in zip(periods, periods[1:]):
         if after["start"] < before["end"]:
-            raise ConfigError("Zeiträume dürfen sich nicht überschneiden")
+            raise ConfigError("periods_overlap")
     return periods
 
 
@@ -115,12 +178,21 @@ def active_period(cfg: dict[str, Any], now: str | None) -> dict[str, str] | None
     return None
 
 
-def default_config() -> dict[str, Any]:
-    """Startkonfiguration ohne Räume."""
+def default_day_types(language: str | None = None) -> list[dict[str, str]]:
+    """Standardprofile; Namen auf Deutsch oder in der Sprache von HA (sonst Englisch)."""
+    lang = (language or "de").split("-")[0].lower()
+    if lang == "de":
+        return copy.deepcopy(DEFAULT_DAY_TYPES)
+    names = DEFAULT_DAY_TYPE_NAMES.get(lang, DEFAULT_DAY_TYPE_NAMES["en"])
+    return [{"id": d["id"], "name": names[d["id"]]} for d in DEFAULT_DAY_TYPES]
+
+
+def default_config(language: str | None = None) -> dict[str, Any]:
+    """Startkonfiguration ohne Räume. Ohne Sprache mit deutschen Profilnamen."""
     return {
         "version": 1,
         "enabled": True,
-        "day_types": copy.deepcopy(DEFAULT_DAY_TYPES),
+        "day_types": default_day_types(language),
         "week": dict(DEFAULT_WEEK),
         "holiday_day_type": "wochenende",
         "workday_entity": None,
@@ -142,48 +214,49 @@ def time_to_minutes(value: str) -> int:
     """'HH:MM' in Minuten seit Mitternacht."""
     match = _TIME_RE.match(value)
     if not match:
-        raise ConfigError(f"Ungültige Uhrzeit: {value!r}")
+        raise ConfigError("invalid_time", value=repr(value))
     return int(match.group(1)) * 60 + int(match.group(2))
 
 
 def _check_id(value: Any, what: str) -> str:
+    """`what`: day_type oder room (Teil des Fehlerschlüssels)."""
     if not isinstance(value, str) or not _ID_RE.match(value):
-        raise ConfigError(f"Ungültige ID für {what}: {value!r}")
+        raise ConfigError(f"{what}_id_invalid", value=repr(value))
     return value
 
 
 def _check_name(value: Any, what: str) -> str:
     if not isinstance(value, str):
-        raise ConfigError(f"Name für {what} fehlt")
+        raise ConfigError(f"{what}_name_missing")
     value = value.strip()
     if not 1 <= len(value) <= 40:
-        raise ConfigError(f"Name für {what} muss 1–40 Zeichen lang sein")
+        raise ConfigError(f"{what}_name_length")
     return value
 
 
 def _check_points(raw: Any, where: str) -> list[dict[str, Any]]:
     if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_POINTS:
-        raise ConfigError(f"{where}: 1–{MAX_POINTS} Schaltpunkte erlaubt")
+        raise ConfigError("points_count", where=where, max=MAX_POINTS)
     points: list[dict[str, Any]] = []
     for item in raw:
         if not isinstance(item, dict):
-            raise ConfigError(f"{where}: ungültiger Schaltpunkt")
+            raise ConfigError("invalid_point", where=where)
         minutes = time_to_minutes(str(item.get("time", "")))
         try:
             temp = round(float(item.get("temp")) * 2) / 2
         except (TypeError, ValueError) as err:
-            raise ConfigError(f"{where}: ungültige Temperatur") from err
+            raise ConfigError("invalid_temperature", where=where) from err
         if not MIN_TEMP <= temp <= MAX_TEMP:
             raise ConfigError(
-                f"{where}: Temperatur muss zwischen {MIN_TEMP:g} und {MAX_TEMP:g} °C liegen"
+                "temperature_range", where=where, min=f"{MIN_TEMP:g}", max=f"{MAX_TEMP:g}"
             )
         points.append({"time": f"{minutes // 60:02d}:{minutes % 60:02d}", "temp": temp})
     points.sort(key=lambda p: p["time"])
     times = [p["time"] for p in points]
     if len(set(times)) != len(times):
-        raise ConfigError(f"{where}: doppelte Uhrzeit")
+        raise ConfigError("duplicate_time", where=where)
     if times[0] != "00:00":
-        raise ConfigError(f"{where}: der erste Schaltpunkt muss um 00:00 liegen")
+        raise ConfigError("first_point_midnight", where=where)
     # Gleiche Folgewerte bewusst NICHT zusammenfassen: Beim Bearbeiten entsteht ein neuer
     # Schaltpunkt mit der Temperatur davor, und beim Durchtippen kann ein Wert kurz gleich dem
     # Nachbarn sein. Zusammenfassen ließ solche Punkte nach dem Speichern verschwinden.
@@ -199,7 +272,7 @@ def _check_same_as(raw: Any, id_set: set[str], name: str) -> dict[str, str]:
     if raw in (None, ""):
         return {}
     if not isinstance(raw, dict):
-        raise ConfigError(f"{name}: ungültige Angabe „wie Profil“")
+        raise ConfigError("invalid_same_as", room=name)
     same_as = {
         key: value
         for key, value in raw.items()
@@ -210,7 +283,7 @@ def _check_same_as(raw: Any, id_set: set[str], name: str) -> dict[str, str]:
         current = same_as[start]
         while current in same_as:
             if current in seen:
-                raise ConfigError(f"{name}: „wie Profil“ verweist im Kreis")
+                raise ConfigError("same_as_loop", room=name)
             seen.add(current)
             current = same_as[current]
     return same_as
@@ -234,48 +307,48 @@ def room_schedule(room: dict[str, Any], day_type: str) -> list[dict[str, Any]] |
 def validate_config(raw: Any) -> dict[str, Any]:
     """Prüft und normalisiert eine Konfiguration. Wirft ConfigError."""
     if not isinstance(raw, dict):
-        raise ConfigError("Konfiguration muss ein Objekt sein")
+        raise ConfigError("config_not_object")
 
     day_types_raw = raw.get("day_types")
     if not isinstance(day_types_raw, list) or not 1 <= len(day_types_raw) <= MAX_DAY_TYPES:
-        raise ConfigError(f"1–{MAX_DAY_TYPES} Tagestypen erlaubt")
+        raise ConfigError("day_types_count", max=MAX_DAY_TYPES)
     day_types = []
     for item in day_types_raw:
         if not isinstance(item, dict):
-            raise ConfigError("Ungültiger Tagestyp")
+            raise ConfigError("invalid_day_type")
         day_types.append(
             {
-                "id": _check_id(item.get("id"), "Tagestyp"),
-                "name": _check_name(item.get("name"), "Tagestyp"),
+                "id": _check_id(item.get("id"), "day_type"),
+                "name": _check_name(item.get("name"), "day_type"),
             }
         )
     ids = [d["id"] for d in day_types]
     if len(set(ids)) != len(ids):
-        raise ConfigError("Tagestyp-IDs müssen eindeutig sein")
+        raise ConfigError("day_type_ids_unique")
     names = [d["name"].casefold() for d in day_types]
     if len(set(names)) != len(names):
-        raise ConfigError("Tagestyp-Namen müssen eindeutig sein")
+        raise ConfigError("day_type_names_unique")
     id_set = set(ids)
 
     week_raw = raw.get("week")
     if not isinstance(week_raw, dict):
-        raise ConfigError("Wochenplan fehlt")
+        raise ConfigError("week_missing")
     week = {}
     for day in WEEKDAYS:
         value = week_raw.get(day)
         if value not in id_set:
-            raise ConfigError(f"Wochenplan: unbekannter Tagestyp für {day}")
+            raise ConfigError("week_unknown_day_type", weekday=day)
         week[day] = value
 
     holiday = raw.get("holiday_day_type")
     if holiday is not None and holiday not in id_set:
-        raise ConfigError("Feiertag: unbekannter Tagestyp")
+        raise ConfigError("holiday_unknown_day_type")
 
     workday = raw.get("workday_entity")
     if workday in ("", None):
         workday = None
     elif not isinstance(workday, str) or not workday.startswith("binary_sensor."):
-        raise ConfigError("Arbeitstag-Sensor muss ein binary_sensor sein")
+        raise ConfigError("workday_not_binary_sensor")
 
     override = raw.get("override")
     if override is not None:
@@ -297,39 +370,37 @@ def validate_config(raw: Any) -> dict[str, Any]:
     try:
         window_temp = round(float(raw.get("window_temp", DEFAULT_WINDOW_TEMP)) * 2) / 2
     except (TypeError, ValueError) as err:
-        raise ConfigError("Fenster-Temperatur ist keine Zahl") from err
+        raise ConfigError("window_temp_not_number") from err
     if not MIN_TEMP <= window_temp <= MAX_TEMP:
-        raise ConfigError(
-            f"Fenster-Temperatur muss zwischen {MIN_TEMP:g} und {MAX_TEMP:g} °C liegen"
-        )
+        raise ConfigError("window_temp_range", min=f"{MIN_TEMP:g}", max=f"{MAX_TEMP:g}")
     try:
         window_delay = int(raw.get("window_delay", DEFAULT_WINDOW_DELAY))
     except (TypeError, ValueError) as err:
-        raise ConfigError("Fenster-Verzögerung ist keine Zahl") from err
+        raise ConfigError("window_delay_not_number") from err
     if not 0 <= window_delay <= MAX_WINDOW_DELAY:
-        raise ConfigError(f"Fenster-Verzögerung muss zwischen 0 und {MAX_WINDOW_DELAY} Sekunden liegen")
+        raise ConfigError("window_delay_range", max=MAX_WINDOW_DELAY)
 
     rooms_raw = raw.get("rooms", [])
     if not isinstance(rooms_raw, list) or len(rooms_raw) > MAX_ROOMS:
-        raise ConfigError(f"Höchstens {MAX_ROOMS} Räume erlaubt")
+        raise ConfigError("too_many_rooms", max=MAX_ROOMS)
     rooms = []
     room_ids: set[str] = set()
     for item in rooms_raw:
         if not isinstance(item, dict):
-            raise ConfigError("Ungültiger Raum")
-        room_id = _check_id(item.get("id"), "Raum")
+            raise ConfigError("invalid_room")
+        room_id = _check_id(item.get("id"), "room")
         if room_id in room_ids:
-            raise ConfigError("Raum-IDs müssen eindeutig sein")
+            raise ConfigError("room_ids_unique")
         room_ids.add(room_id)
-        name = _check_name(item.get("name"), "Raum")
+        name = _check_name(item.get("name"), "room")
         entities = item.get("climate_entities", [])
         if not isinstance(entities, list) or not all(
             isinstance(e, str) and e.startswith("climate.") for e in entities
         ):
-            raise ConfigError(f"{name}: nur climate-Entitäten erlaubt")
+            raise ConfigError("room_climate_only", room=name)
         schedules_raw = item.get("schedules", {})
         if not isinstance(schedules_raw, dict):
-            raise ConfigError(f"{name}: ungültige Zeitpläne")
+            raise ConfigError("room_invalid_schedules", room=name)
         schedules = {}
         for day_type in ids:
             if day_type in schedules_raw:
@@ -344,7 +415,7 @@ def validate_config(raw: Any) -> dict[str, Any]:
             not isinstance(temp_sensor, str)
             or not temp_sensor.startswith(("sensor.", "climate."))
         ):
-            raise ConfigError(f"{name}: Temperatursensor muss sensor.* oder climate.* sein")
+            raise ConfigError("room_temp_sensor_domain", room=name)
         window_sensors = item.get("window_sensors") or []
         if (
             not isinstance(window_sensors, list)
@@ -353,12 +424,12 @@ def validate_config(raw: Any) -> dict[str, Any]:
                 isinstance(e, str) and e.startswith("binary_sensor.") for e in window_sensors
             )
         ):
-            raise ConfigError(f"{name}: Fensterkontakte müssen binary_sensor-Entitäten sein")
+            raise ConfigError("room_window_sensors_domain", room=name)
         wall = item.get("wall_thermostat") or None
         if wall is not None and (not isinstance(wall, str) or not wall.startswith("climate.")):
-            raise ConfigError(f"{name}: Wandthermostat muss eine climate-Entität sein")
+            raise ConfigError("room_wall_thermostat_domain", room=name)
         if wall is not None and wall in entities:
-            raise ConfigError(f"{name}: Wandthermostat darf nicht zugleich Heizkörperthermostat sein")
+            raise ConfigError("room_wall_thermostat_is_trv", room=name)
         rooms.append(
             {
                 "id": room_id,
