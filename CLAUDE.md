@@ -39,7 +39,7 @@ python3 -m venv venv && ./venv/bin/pip install -r requirements_test.txt
 ./venv/bin/python -m pytest
 ```
 
-Tests nutzen simulierte Thermostate (`tests/conftest.py`). GitHub Actions (`.github/workflows/tests.yml`) führt sie bei jedem PR und Push auf main aus. Die Oberfläche wurde in einem echten HA 2026.2 (pip-Installation mit `demo:`-Thermostaten, Playwright-Screenshots) geprüft.
+Tests nutzen simulierte Thermostate (`tests/conftest.py`). GitHub Actions (`.github/workflows/tests.yml`) führt sie bei jedem PR und Push auf main aus; `validate.yml` prüft mit hassfest und der HACS-Action (manifest.json: `domain`, `name`, Rest alphabetisch). Symbol der Integration liegt in `brand/icon.png` (+`@2x`, ab HA 2026.3). Neue Version: `version` im Manifest erhöhen, danach GitHub-Release `vX.Y.Z`. Lizenz MIT. Die Oberfläche wurde in einem echten HA 2026.2 (pip-Installation mit `demo:`-Thermostaten, Playwright-Screenshots) geprüft.
 
 ## Offene Ideen
 
