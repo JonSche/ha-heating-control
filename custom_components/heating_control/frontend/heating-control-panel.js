@@ -62,6 +62,7 @@ class HeatingControlPanel extends LitElement {
         <div class="main-title">${title}</div>
         ${editing
           ? html`<ha-button appearance="filled" class="done" @click=${() => this._setEditing(false)}>${t("done")}</ha-button>`
+          : !this.hass?.user?.is_admin ? nothing
           : html`<ha-icon-button .path=${mdiPencil} .label=${room ? t("edit_room", { room: room.name }) : t("settings")}
               @click=${() => this._setEditing(true)}></ha-icon-button>`}
       </div>

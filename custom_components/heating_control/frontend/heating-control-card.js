@@ -404,7 +404,7 @@ class HeatingControlCard extends LitElement {
 
   get editing() { return this._editing; }
   set editing(v) {
-    v = !!v;
+    v = !!v && this.isAdmin;
     if (v === this._editing) return;
     this._editing = v;
     this._dialog = null;
@@ -418,6 +418,9 @@ class HeatingControlCard extends LitElement {
   }
 
   closeRoom() { this._closeRoom(); }
+
+  // Einstellungen und Pläne ändern dürfen nur Admins (das Backend prüft das ebenfalls)
+  get isAdmin() { return !!this.hass?.user?.is_admin; }
 
   // ------------------------------------------------------------ Lebenszyklus
 
@@ -711,8 +714,9 @@ class HeatingControlCard extends LitElement {
     const hs = this._config.header_settings;
     const room = this._view ? this._room(this._view) : null;
     let body;
-    if (room) body = this._editing ? this._renderRoomEdit(room) : this._renderRoomView(room);
-    else if (this._editing) body = this._renderSettings();
+    const editing = this._editing && this.isAdmin;
+    if (room) body = editing ? this._renderRoomEdit(room) : this._renderRoomView(room);
+    else if (editing) body = this._renderSettings();
     else {
       const s = this._config.sections || ALL_SECTIONS;
       body = html`
@@ -735,7 +739,7 @@ class HeatingControlCard extends LitElement {
       <div class="own-title">${title}</div>
       ${this._editing
         ? html`<ha-button appearance="filled" @click=${() => { this.editing = false; }}>${this._t("done")}</ha-button>`
-        : html`<ha-icon-button .path=${mdiPencil} .label=${this._t("edit")} @click=${() => { this.editing = true; }}></ha-icon-button>`}
+        : this.isAdmin ? html`<ha-icon-button .path=${mdiPencil} .label=${this._t("edit")} @click=${() => { this.editing = true; }}></ha-icon-button>` : nothing}
     </div>`;
   }
 
@@ -746,7 +750,7 @@ class HeatingControlCard extends LitElement {
     return html`
       ${this._draft.enabled ? nothing : html`<ha-alert alert-type="warning" .title=${this._t("paused_title")}>
         ${this._t("paused_text")}
-        <ha-button slot="action" appearance="plain" @click=${() => { this._draft.enabled = true; this._changed(); }}>${this._t("resume")}</ha-button>
+        ${this.isAdmin ? html`<ha-button slot="action" appearance="plain" @click=${() => { this._draft.enabled = true; this._changed(); }}>${this._t("resume")}</ha-button>` : nothing}
       </ha-alert>`}
       ${st.period ? html`<ha-alert alert-type="info" .title=${this._t("period_until", { profile: this._dtName(st.period.day_type), end: this._fmtWhen(st.period.end) })}>
         ${this._t("period_text")}
@@ -803,7 +807,7 @@ class HeatingControlCard extends LitElement {
     const oneClick = !period && options.length <= 4 && !!customElements.get("ha-control-select");
     const menu = [
       ...(period || oneClick ? [] : [{ value: "today", label: this._t("profile_today"), icon: mdiCalendarToday }]),
-      { value: "week", label: this._t("edit_week"), icon: mdiCalendarEdit },
+      ...(this.isAdmin ? [{ value: "week", label: this._t("edit_week"), icon: mdiCalendarEdit }] : []),
       { value: "period", label: this._t("plan_period"), icon: mdiCalendarRange },
     ];
     return html`<ha-card class="week-card">
@@ -976,21 +980,22 @@ class HeatingControlCard extends LitElement {
       <div class="card-content">
         <div class="row2">
           ${this._select(this._t("profile"), tab, tabOptions, (v) => { if (v) this._tab = { ...this._tab, [room.id]: v }; })}
-          ${sameOptions.length > 1 ? this._select(this._t("plan"), linked ? room.same_as[tab] : "", sameOptions, (v) => this._setSameAs(room, tab, v)) : nothing}
+          ${this.isAdmin && sameOptions.length > 1 ? this._select(this._t("plan"), linked ? room.same_as[tab] : "", sameOptions, (v) => this._setSameAs(room, tab, v)) : nothing}
         </div>
         <div class="timeline">${segs}${marker}</div>
         <div class="ticks"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>
         ${linked ? html`<div class="secondary">${this._t("linked_text", { room: room.name, profile: this._q(this._dtName(tab)), src: this._q(this._dtName(src)) })}</div>` : html`
-          <div class="points">${points.map((p, i) => this._renderPoint(room, points, p, i))}</div>`}
+          <div class="points">${points.map((p, i) => (this.isAdmin ? this._renderPoint(room, points, p, i)
+            : html`<div class="pt"><div class="pt-time">${p.time}</div><div class="pt-temp" style="--pt-color:${tempColor(p.temp)}"><span>${this._fmtT(p.temp)}</span></div></div>`))}</div>`}
       </div>
-      <div class="card-actions">
+      ${this.isAdmin ? html`<div class="card-actions">
         ${linked
           ? html`<ha-button appearance="plain" @click=${() => { this._tab = { ...this._tab, [room.id]: src }; }}>${this._t("edit_plan", { profile: this._q(this._dtName(src)) })}</ha-button>`
           : html`<ha-button appearance="plain" @click=${() => this._addPoint(points)}>
               <ha-svg-icon slot="start" .path=${mdiPlaylistPlus}></ha-svg-icon>${this._t("time_point")}</ha-button>
             <ha-button appearance="plain" @click=${() => this._openCopyDialog(room, tab)}>
               <ha-svg-icon slot="start" .path=${mdiContentCopy}></ha-svg-icon>${this._t("copy")}</ha-button>`}
-      </div>
+      </div>` : nothing}
     </ha-card>`;
   }
 

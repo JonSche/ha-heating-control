@@ -11,7 +11,7 @@ Heizpläne pro Raum mit **Profilen** (Tagestypen) für Home Assistant. Ein Monta
 
 ## Voraussetzungen
 
-- Home Assistant 2025.3 oder neuer (das Symbol der Integration erscheint ab 2026.3)
+- Home Assistant 2026.2 oder neuer (das Symbol der Integration erscheint ab 2026.3)
 - Heizkörperthermostate als `climate`-Entitäten, z. B. SONOFF TRVZB über ZHA. Die Zusatzfunktionen „externer Raumsensor“ und „Fenstererkennung im Thermostat“ sind auf SONOFF TRVZB zugeschnitten, der Heizplan selbst funktioniert mit jedem Thermostat
 - Oberfläche auf Deutsch oder Englisch, siehe [Sprachen](#sprachen)
 
@@ -50,6 +50,7 @@ Nach dem Hinzufügen der Integration erscheint in der Seitenleiste automatisch d
 - **Übersicht**: oben das **Profil heute** (Büro, Homeoffice, …), darunter eine Kachel je Raum mit Ist- und Solltemperatur. Eine Flamme zeigt, dass gerade geheizt wird, ein rotes Ausrufezeichen ein nicht erreichbares Thermostat. Ein gestrichelter Sollwert ist eine manuelle Änderung.
 - **Raumansicht** (Kachel antippen, Adresse `/heizung#<raum>`): Solltemperatur mit −/+ wärmer oder kälter stellen (gilt bis zum nächsten Zeitblock), Zustand der einzelnen Thermostate, und **Heizplan je Profil**. Die Zurück-Taste des Browsers bzw. der App führt zur Übersicht.
 - **Einstellungen** wie bei HA-Dashboards über den **Stift** oben rechts in der Kopfleiste: in der Übersicht Räume, Profile und Feiertage, in der Raumansicht die Einstellungen dieses Raums (Thermostate, Wandthermostat, Sensor). **Fertig** oder ✕ beendet das Bearbeiten.
+- **Berechtigungen**: Die Seite steht allen Benutzern offen. Profil heute, Raumtemperatur und Zeiträume darf jeder ändern; Einstellungen, Heizpläne und Wochenplan nur **Administratoren**. Andere Benutzer sehen die Heizpläne nur zur Ansicht und keinen Stift.
 
 ## Karte einrichten (optional)
 
@@ -132,9 +133,10 @@ GitHub Actions führt bei jedem Pull Request und Push auf `main` die Tests aus u
 
 ### Neue Version veröffentlichen
 
-1. `version` in `custom_components/heating_control/manifest.json` erhöhen (z. B. `0.2.0`) und auf `main` mergen
+1. `version` in `custom_components/heating_control/manifest.json` erhöhen (z. B. `1.2.0`) und auf `main` mergen
 2. Warten, bis „Tests“ und „Validate“ grün sind
-3. Auf GitHub ein **Release** (nicht nur ein Tag) mit dem Tag `v0.2.0` anlegen. HACS bietet Releases als Update an; ohne Release zeigt HACS nur den letzten Commit
+3. Auf GitHub ein **Release** (nicht nur ein Tag) mit dem Tag `v1.2.0` anlegen. Der Tag muss zur `version` im Manifest passen, sonst verweigert der Home-Assistant-Marketplace (HACS) die Installation. Ohne Release zeigt HACS nur den letzten Commit
+4. Wird eine neuere Home-Assistant-Version vorausgesetzt, `homeassistant` in `hacs.json` anheben
 
 ## Lizenz
 

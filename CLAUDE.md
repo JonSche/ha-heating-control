@@ -1,55 +1,53 @@
-# Heating Control – Kontext für Claude Code
+# Heating Control – notes for AI coding assistants
 
-Repo: https://github.com/JonSche/ha-heating-control, Domain `heating_control`, Karte `custom:heating-control-card`. Home-Assistant-Integration (HACS) für Heizpläne pro Raum mit **Tagestypen** (Büro, Homeoffice, Wochenende, Abwesend, eigene). Code-Kommentare auf Deutsch. Oberfläche zweisprachig Deutsch/Englisch (siehe „Sprachen“ unten); Jonas nutzt Deutsch, das darf sich nicht ändern.
+Repo: https://github.com/JonSche/ha-heating-control, domain `heating_control`, card `custom:heating-control-card`. Home Assistant custom integration (HACS / Marketplace) for per-room heating schedules with **day types** (office, home office, weekend, away, custom). Code comments are written in German; keep that style. The UI is bilingual German/English (see "Languages"); existing German texts must not change.
 
-## Hardware des Nutzers
+## Target hardware
 
-- Home Assistant mit **ZHA**, Koordinator **SONOFF ZBDongle-E** (EFR32MG21, EZSP)
-- Heizkörperthermostate **SONOFF TRVZB**
-- Bestellt: **Bosch Raumthermostat II (Batterie, BTH-RM, RBSH-RTH0-BAT-ZB-EU)** als Wandthermostat für einen Raum. Koppeln per `zha.permit` mit Installationscode. Noch offen: ob ZHA Sollwert-Änderungen am Drehrad zuverlässig meldet.
+- Radiator thermostats as `climate` entities. Developed and tested with **SONOFF TRVZB** via ZHA; the optional features "external room sensor" and "thermostat window detection" are specific to the TRVZB, the schedule itself works with any thermostat.
+- Optional wall thermostat per room (any `climate` entity) and window contacts (`binary_sensor`).
 
-## Aufbau
+## Structure
 
-- `custom_components/heating_control/model.py` – reine Logik ohne HA: Validierung, Tagestyp-Auflösung, Schaltpunkte
-- `manager.py` – Speicherung (`.storage/heating_control`), Minuten-Tick, Anwenden der Sollwerte, Nachsenden verlorener Befehle, Wandthermostat-Sync, externer Sensor → TRVZB (`number.*external_temperature*`, `select.*temperature_sensor*`)
-- `websocket.py` – API für die Karte: `heating_control/get|subscribe|save|set_today|set_manual|reset_manual`
-- `select.py` (Tagestyp heute, Wochenplan), `switch.py` (Aktiv), `sensor.py` (Sollwert je Raum)
-- `frontend/heating-control-card.js` – Dashboard-Karte mit Lit (ohne Build), wird per `add_extra_js_url` automatisch geladen. Aufgebaut aus HA-Bausteinen, damit sie wie Standard-HA aussieht: mehrere `ha-card` mit Kopfzeile, `ha-selector` (select/text/number/date/time) statt nativer Felder, `ha-switch`/`ha-settings-row`, `ha-md-list`, `ha-alert` (pausiert, Zeitraum, manuell, Fenster), `ha-control-select` (Profil heute, ein Tipp; ab 5 Profilen Dialog), Menü über `ha-dropdown`/`ha-dropdown-item` (Ereignis `wa-select`, Fallback: Icon-Knöpfe), `ha-control-circular-slider` + `ha-outlined-icon-button` (Raumregler wie HA-Thermostat), Farben über `--state-climate-*`, Fehler als Toast (`hass-notification`), Thermostat-Zeile öffnet `hass-more-info`. Dialoge sind ein eigenes `<dialog>` im HA-Stil, bewusst mit `show()` statt `showModal()`, sonst läge die HA-Datumsauswahl dahinter. Leerwert in Auswahllisten ist `NONE` (`__none__`), weil HA `""` als „nicht ausgefüllt“ zeichnet. Zwei Ansichten: Übersicht (Karte „Profile“: Umschalter für heute plus Wochenplan als Matrix Profile × Wochentage, nur Anzeige; Wochenplan und Zeitraum über ⋮-Menü in Dialogen (`week`, `period`, `today` nur ab 5 Profilen); darunter Raumkacheln im Stil der Kachelkarte) und Raumansicht (`_view` = Raum-ID: Regler mit Entprellung `MANUAL_DEBOUNCE_MS`, Thermostate, Heizplan je Profil); ab 820 px Breite zweispaltig (Container-Query). In der UI heißen Tagestypen „Profile“, im Code/Speicher weiter `day_types`. Mit `history: true` (setzt das Panel) steht der Raum als `#raum-id` in der Adresse
-- `frontend/heating-control-vendor.js` – gebündeltes Lit 3 + benötigte MDI-Icon-Pfade (esbuild, Anleitung im Kopf der Karte). Karte und Panel laden es mit derselben `?v=`-Kennung; neue Icons dort ergänzen
-- `frontend/heating-control-panel.js` – Seitenleisten-Seite `/heizung` (panel_custom, Lit), bettet die Karte ein; registriert in `async_setup_entry`, entfernt in `async_remove_entry` (nicht beim Reload). Eigene Kopfleiste wie HA-Seiten: Menü bzw. Zurück-Pfeil (Raumansicht), Titel, Stift. Setzt `header_settings: true`: Stift → `card.editing = true` (Leiste in Bearbeiten-Farbe, ✕ und „Fertig“); Übersicht zeigt dann allgemeine Einstellungen, Raumansicht die Raum-Einstellungen; die Karte meldet Ansichtswechsel per Event `heating-control-view`. Als normale Dashboard-Karte hat die Karte eine eigene kleine Kopfzeile mit Zurück-Pfeil und Stift
-- Registry-Falle (HA 2026.x): HA installiert eine Polyfill für die Element-Registry erst nach dem Laden der Extra-Module. Die Karte registriert sich daher erst nach `whenDefined("home-assistant")`; das Panel ist ein LitElement, damit Eigenschaften, die HA vor dem Registrieren setzt (`hass`, `narrow`, `panel`), nicht verloren gehen (vorher blieb die Seite leer)
+- `custom_components/heating_control/model.py` – pure logic without HA: validation, day type resolution, switch points
+- `manager.py` – storage (`.storage/heating_control`), minute tick, applying set points, resending lost commands, wall thermostat sync, external sensor → TRVZB (`number.*external_temperature*`, `select.*temperature_sensor*`)
+- `websocket.py` – API for the card: `heating_control/get|subscribe|save|set_today|set_manual|reset_manual|set_period|clear_period`. `save` (rooms, thermostats, schedules, week plan, settings) requires admin; the everyday commands are open to all users
+- `select.py` (day type today, week plan), `switch.py` (active), `sensor.py` (set point per room), `binary_sensor.py` (vacation period running)
+- `frontend/heating-control-card.js` – dashboard card built with Lit (no build step), loaded automatically via `add_extra_js_url`. Built from HA components so it looks like stock HA: several `ha-card`s with headers, `ha-selector` (select/text/number/date/time) instead of native inputs, `ha-switch`/`ha-settings-row`, `ha-md-list`, `ha-alert` (paused, period, manual, window), `ha-control-select` (profile today, one tap; dialog from 5 profiles on), menu via `ha-dropdown`/`ha-dropdown-item` (event `wa-select`, fallback: icon buttons), `ha-control-circular-slider` + `ha-outlined-icon-button` (room dial like the HA thermostat), colours via `--state-climate-*`, errors as toast (`hass-notification`), thermostat row opens `hass-more-info`. Dialogs are a custom `<dialog>` in HA style, deliberately opened with `show()` instead of `showModal()`, otherwise the HA date picker would end up behind it. Empty value in select lists is `NONE` (`__none__`) because HA renders `""` as "not filled in". Two views: overview (card "Profiles": switcher for today plus week plan as a profiles × weekdays matrix, display only; week plan and period via the ⋮ menu in dialogs (`week`, `period`, `today` only from 5 profiles on); below that room tiles in tile-card style) and room view (`_view` = room id: dial with debounce `MANUAL_DEBOUNCE_MS`, thermostats, schedule per profile); two columns from 820 px width (container query). In the UI day types are called "profiles", in code and storage they stay `day_types`. With `history: true` (set by the panel) the room is kept as `#room-id` in the URL. Non-admins (`hass.user.is_admin` false) get no pencil, no week plan editing and a read-only schedule
+- `frontend/heating-control-vendor.js` – bundled Lit 3 + the required MDI icon paths (esbuild, instructions in the card's header comment). Card and panel load it with the same `?v=` key; add new icons there
+- `frontend/heating-control-panel.js` – sidebar page `/heizung` (panel_custom, Lit), embeds the card; registered in `async_setup_entry`, removed in `async_remove_entry` (not on reload). Own top bar like HA pages: menu or back arrow (room view), title, pencil. Sets `header_settings: true`: pencil → `card.editing = true` (bar in edit colour, ✕ and "Done"); the overview then shows the general settings, the room view the room settings; the card reports view changes via the `heating-control-view` event. As a normal dashboard card it has its own small header with back arrow and pencil
+- Registry pitfall (HA 2026.x): HA installs a polyfill for the element registry only after loading extra modules. The card therefore registers itself only after `whenDefined("home-assistant")`; the panel is a LitElement so that properties HA sets before registration (`hass`, `narrow`, `panel`) are not lost (otherwise the page stayed blank)
 
-## Sprachen
+## Languages
 
-- Backend mit HA-Standardmitteln: `strings.json` (= `translations/en.json`, Englisch ist Quelle) und `translations/de.json`. Entitätsnamen über `translation_key` (Sensor je Raum mit Platzhalter `{room}`; beim Umbenennen wird der gecachte `name` per `delattr` verworfen), Attributnamen unter `state_attributes` (Schlüssel wie `laut_wochenplan` bleiben, sonst brechen Automationen), Fehler unter `exceptions`
-- `model.ConfigError(key, **platzhalter)`: Schlüssel aus `exceptions`, `str()` ist Englisch, `.message(sprache)` übersetzt (Texte werden beim Import aus `translations/*.json` geladen, nicht im Event-Loop). Dienste werfen `ServiceValidationError` mit `translation_key`, Websocket-Fehler tragen `translation_key`/`translation_placeholders`; die Karte übersetzt sie per `hass.loadBackendTranslation("exceptions", "heating_control")`
-- Neue Fehler: Schlüssel in alle drei JSON-Dateien eintragen (hassfest prüft das Schema)
-- Karte/Panel: eigene Tabelle `STRINGS` (de/en) oben in `heating-control-card.js`, `hcLocalize(hass, key, vars)`/`this._t()`; Sprache aus `hass.locale.language` (`de*` → Deutsch, sonst Englisch). Das Panel holt `hcLocalize` per Import aus der Karte
-- Seitenleisten-Titel („Heizung“/„Heating“), Gerätemodell und Namen der Standardprofile (neue Installation) nach `hass.config.language`; Profil-IDs bleiben deutsch (`buero`, `abwesend`, …). Tests laufen per Fixture auf Deutsch, `test_english` prüft Englisch
+- Backend with HA standard means: `strings.json` (= `translations/en.json`, English is the source) and `translations/de.json`. Entity names via `translation_key` (sensor per room with placeholder `{room}`; on rename the cached `name` is dropped via `delattr`), attribute names under `state_attributes` (keys such as `laut_wochenplan` stay unchanged, otherwise automations break), errors under `exceptions`
+- `model.ConfigError(key, **placeholders)`: key from `exceptions`, `str()` is English, `.message(language)` translates (texts are loaded from `translations/*.json` at import time, not in the event loop). Services raise `ServiceValidationError` with `translation_key`, websocket errors carry `translation_key`/`translation_placeholders`; the card translates them via `hass.loadBackendTranslation("exceptions", "heating_control")`
+- New errors: add the key to all three JSON files (hassfest checks the schema)
+- Card/panel: own table `STRINGS` (de/en) at the top of `heating-control-card.js`, `hcLocalize(hass, key, vars)`/`this._t()`; language from `hass.locale.language` (`de*` → German, otherwise English). The panel imports `hcLocalize` from the card
+- Sidebar title ("Heizung"/"Heating"), device model and names of the default profiles (new installation) follow `hass.config.language`; profile IDs stay German (`buero`, `abwesend`, …). Tests run in German via a fixture, `test_english` checks English
 
-## Verhaltensregeln (bewusst so entschieden)
+## Behaviour rules (deliberate decisions)
 
-- Manuelle Änderung (Karte, Wandthermostat oder Drehen am TRV) gilt bis zum **nächsten Planblock**, auch über einen HA-Neustart hinweg (`.storage/heating_control.runtime`, nur wenn danach noch derselbe Planblock läuft)
-- Drehen an einem TRV → nach `TRV_SYNC_DELAY_S` (3 s Ruhe) auf alle anderen TRVs (und Wandthermostat) des Raums übertragen; das gedrehte TRV selbst bekommt keinen Befehl. Echo-Erkennung über `_trv_sent` (gesendete Werte je TRV, werden beim Echo verbraucht, Fenster `TRV_ECHO_WINDOW_S`). Meldungen nach `unavailable` oder bei `off` zählen nicht als Drehung
-- Andere Zeitplaner (Smart Heating Schedule, Nimbus) dürfen dieselben TRVs nicht steuern, sonst gelten deren Planwechsel als manuelle Drehung
-- Thermostat auf `off` wird nicht angefasst; `auto` wird auf `heat` gestellt
-- Nachsenden nur, wenn der Wert noch auf dem alten Stand steht (manuelle Änderungen am TRV werden nicht überschrieben)
-- Zeiträume (Urlaub, `config["periods"]`, lokale Zeit `JJJJ-MM-TTTHH:MM`, Beginn inklusive, Ende exklusive) überstimmen „Profil heute“ und Feiertag; Rangfolge in `model.resolve_day_type`: Zeitraum › heute › Feiertag › Wochenplan. Beendete Zeiträume räumt der Minuten-Tick weg. Dienste `set_period`/`clear_period`, `binary_sensor.heating_control_urlaub`
-- Fenster: Räume mit `window_sensors` (binary_sensor) gehen nach `window_delay` s offen auf `window_temp` (Standard 7 °C, 60 s); Schließen stellt sofort den manuellen Wert oder den aktuellen Plan wieder her. Bei offenem Fenster sendet `_async_apply_room` nichts (`_window_open`); eine manuelle Änderung (Karte, Wandthermostat, Drehen am TRV) übersteuert das Fenster bis zum erneuten Öffnen (`_window_ignore`). Offenes Fenster beim Start gilt ohne Verzögerung. `trv_window_detection` schaltet nur den ZHA-Schalter `*open_window*` der TRVZB ein (alle 30 min geprüft), die Erkennung selbst läuft im TRV
-- Feiertag (Workday-Sensor aus) ersetzt den Tagestyp nur Mo–Fr
-- „wie Profil X“: Raum-Feld `same_as` (Profil → Profil), aufgelöst über `model.room_schedule`. Der eigene Plan des Profils bleibt gespeichert; Verweise auf gelöschte Profile fallen still weg, Kreise werden abgelehnt
-- Räume hinzufügen/entfernen oder Tagestypen ändern → Config-Entry wird neu geladen
+- A manual change (card, wall thermostat or turning the TRV) lasts until the **next schedule block**, also across an HA restart (`.storage/heating_control.runtime`, only if the same block is still running afterwards)
+- Turning one TRV → after `TRV_SYNC_DELAY_S` (3 s of quiet) copied to all other TRVs (and the wall thermostat) of the room; the turned TRV itself gets no command. Echo detection via `_trv_sent` (values sent per TRV, consumed on echo, window `TRV_ECHO_WINDOW_S`). Reports after `unavailable` or while `off` do not count as a turn
+- Other schedulers must not control the same TRVs, otherwise their schedule changes count as manual turns
+- A thermostat set to `off` is left alone; `auto` is switched to `heat`
+- Resend only if the value is still at the old state (manual changes on the TRV are not overwritten)
+- Periods (vacation, `config["periods"]`, local time `YYYY-MM-DDTHH:MM`, start inclusive, end exclusive) override "profile today" and holidays; precedence in `model.resolve_day_type`: period › today › holiday › week plan. The minute tick removes finished periods. Services `set_period`/`clear_period`, binary sensor for vacation
+- Windows: rooms with `window_sensors` (binary_sensor) go to `window_temp` after `window_delay` s open (default 7 °C, 60 s); closing immediately restores the manual value or the current plan. While a window is open `_async_apply_room` sends nothing (`_window_open`); a manual change (card, wall thermostat, turning the TRV) overrides the window until it is opened again (`_window_ignore`). A window open at startup counts without delay. `trv_window_detection` only switches on the ZHA switch `*open_window*` of the TRVZB (checked every 30 min); detection itself runs in the TRV
+- Holiday (Workday sensor off) replaces the day type only Mon–Fri
+- "same as profile X": room field `same_as` (profile → profile), resolved via `model.room_schedule`. The profile's own plan stays stored; references to deleted profiles are dropped silently, cycles are rejected
+- Adding/removing rooms or changing day types → the config entry is reloaded
 
-## Entwickeln und testen
+## Develop and test
 
 ```bash
 python3 -m venv venv && ./venv/bin/pip install -r requirements_test.txt
 ./venv/bin/python -m pytest
 ```
 
-Tests nutzen simulierte Thermostate (`tests/conftest.py`). GitHub Actions (`.github/workflows/tests.yml`) führt sie bei jedem PR und Push auf main aus; `validate.yml` prüft mit hassfest und der HACS-Action (manifest.json: `domain`, `name`, Rest alphabetisch). Symbol der Integration liegt in `brand/icon.png` (+`@2x`, ab HA 2026.3). Neue Version: `version` im Manifest erhöhen, danach GitHub-Release `vX.Y.Z`. Lizenz MIT. Die Oberfläche wurde in einem echten HA 2026.2 (pip-Installation mit `demo:`-Thermostaten, Playwright-Screenshots) geprüft.
+Tests use simulated thermostats (`tests/conftest.py`). GitHub Actions (`.github/workflows/tests.yml`) runs them on every PR and push to main; `validate.yml` checks with hassfest and the HACS action (manifest.json: `domain`, `name`, rest alphabetical; `categories` set). Integration icon in `brand/icon.png` (+`@2x`, from HA 2026.3). Minimum HA version is `homeassistant` in `hacs.json` (tests run against the HA version pinned by `pytest-homeassistant-custom-component`). New version: bump `version` in the manifest, then create a GitHub release `vX.Y.Z` matching it. License MIT.
 
-## Offene Ideen
+## Open ideas
 
-- Unterstützung für einen Zigbee-Drehknopf (Moes/Tuya ERS-10TZBVK-AA) als günstige Alternative zum Wandthermostat
-- Praxistest mit echten TRVZB und dem Bosch-Raumthermostat
+- Support for a cheap Zigbee rotary knob as an alternative to a wall thermostat
