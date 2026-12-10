@@ -14,6 +14,7 @@ const {
   mdiRadiator, mdiRadiatorOff, mdiMinus, mdiPlus, mdiDeleteOutline, mdiPencil, mdiClose,
   mdiHandBackRight, mdiAlertCircle, mdiWindowOpenVariant, mdiAirplane, mdiContentCopy,
   mdiCalendarRange, mdiArrowLeft, mdiHomePlus, mdiPlaylistPlus,
+  mdiDotsVertical, mdiCalendarEdit, mdiCalendarToday, mdiCheck,
 } = await import(new URL(`./heating-control-vendor.js${VERSION_QUERY}`, import.meta.url).href);
 
 const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
@@ -384,9 +385,8 @@ class HeatingControlCard extends LitElement {
       const s = this._config.sections || ALL_SECTIONS;
       body = html`
         ${this._renderAlerts()}
-        ${s.includes("today") ? this._renderProfile() : nothing}
-        ${s.includes("rooms") ? this._renderRooms() : nothing}
-        ${s.includes("week") ? this._renderWeek() : nothing}`;
+        ${s.includes("today") || s.includes("week") ? this._renderWeekOverview() : nothing}
+        ${s.includes("rooms") ? this._renderRooms() : nothing}`;
     }
     return html`
       ${hs ? nothing : this._renderOwnHeader(room)}
@@ -419,40 +419,6 @@ class HeatingControlCard extends LitElement {
         Der Zeitraum überstimmt „Profil heute“ und den Wochenplan.
         <ha-button slot="action" appearance="plain" @click=${() => this._ws({ type: "heating_control/clear_period" })}>Beenden</ha-button>
       </ha-alert>` : nothing}`;
-  }
-
-  _renderProfile() {
-    const st = this._data.status;
-    const period = st.period;
-    const upcoming = (st.periods || []).filter((p) => !period || p.start !== period.start);
-    let hint = `${WEEKDAY_LABELS[st.weekday]} · laut Wochenplan ${this._dtName(st.planned)}`;
-    if (st.holiday) hint += " (Feiertag)";
-    if (st.override_active) hint += " · gilt bis Mitternacht";
-    const options = this._draft.day_types.map((d) => ({ value: d.id, label: d.name }));
-    return html`<ha-card header="Profil heute">
-      <div class="card-content">
-        ${period ? nothing : html`
-          ${options.length <= 4 && customElements.get("ha-control-select")
-            ? html`<ha-control-select class="profiles" .options=${options} .value=${st.today}
-                @value-changed=${(e) => e.detail.value && e.detail.value !== st.today && this._ws({ type: "heating_control/set_today", day_type: e.detail.value })}></ha-control-select>`
-            : this._select("Profil heute", st.today, options, (v) => v && this._ws({ type: "heating_control/set_today", day_type: v }))}
-          <div class="secondary">${hint}</div>`}
-        ${upcoming.length ? html`<div class="list-title">Geplante Zeiträume</div>
-          <ha-md-list>${upcoming.map((p) => html`<ha-md-list-item>
-            <ha-svg-icon slot="start" .path=${mdiAirplane}></ha-svg-icon>
-            <span slot="headline">${this._dtName(p.day_type)}</span>
-            <span slot="supporting-text">${this._fmtWhen(p.start)} bis ${this._fmtWhen(p.end)}</span>
-            <ha-icon-button slot="end" .path=${mdiDeleteOutline} label="Zeitraum löschen"
-              @click=${() => this._confirm("Zeitraum löschen?", `${this._dtName(p.day_type)} von ${this._fmtWhen(p.start)} bis ${this._fmtWhen(p.end)} wird entfernt.`, "Löschen",
-                () => this._ws({ type: "heating_control/clear_period", start: p.start }))}></ha-icon-button>
-          </ha-md-list-item>`)}</ha-md-list>` : nothing}
-      </div>
-      <div class="card-actions">
-        ${st.override_active && !period ? html`<ha-button appearance="plain" @click=${() => this._ws({ type: "heating_control/set_today", day_type: st.planned })}>Zurück zum Wochenplan</ha-button>` : nothing}
-        <ha-button appearance="plain" @click=${() => this._openPeriodDialog()}>
-          <ha-svg-icon slot="start" .path=${mdiCalendarRange}></ha-svg-icon>Zeitraum planen</ha-button>
-      </div>
-    </ha-card>`;
   }
 
   _renderRooms() {
@@ -488,18 +454,90 @@ class HeatingControlCard extends LitElement {
     </ha-card>`;
   }
 
-  _renderWeek() {
-    const today = this._data.status.weekday;
+  // Kompakte Übersicht: heutiges Profil und Wochenplan als Matrix (Profile × Wochentage).
+  // Profil für heute per Umschalter (ein Tipp), Wochenplan und Zeiträume über das Menü (⋮).
+  _renderWeekOverview() {
+    const st = this._data.status;
+    const period = st.period;
+    const upcoming = (st.periods || []).filter((p) => !period || p.start !== period.start);
+    let reason;
+    if (period) reason = `Zeitraum bis ${this._fmtWhen(period.end)}`;
+    else if (st.override_active) reason = `Bis Mitternacht umgestellt (Plan: ${this._dtName(st.planned)})`;
+    else if (st.holiday) reason = "Feiertag";
+    else reason = "Laut Wochenplan";
     const options = this._draft.day_types.map((d) => ({ value: d.id, label: d.name }));
-    return html`<ha-card header="Wochenplan">
-      <div class="card-content week">
-        ${WEEKDAYS.map((w) => html`<div class="wk ${w === today ? "today" : ""}">
-          <span>${WEEKDAY_LABELS[w]}</span>
-          ${this._select("", this._draft.week[w], options, (v) => { if (v) { this._draft.week[w] = v; this._changed(); } })}
-        </div>`)}
-        <div class="secondary">Standardprofil je Wochentag. Für einzelne Tage oben unter „Profil heute“ umschalten.</div>
+    // Bis 4 Profile: Umschalter mit einem Tipp direkt in der Karte, sonst über Dialog
+    const oneClick = !period && options.length <= 4 && !!customElements.get("ha-control-select");
+    const menu = [
+      ...(period || oneClick ? [] : [{ value: "today", label: "Profil für heute", icon: mdiCalendarToday }]),
+      { value: "week", label: "Wochenplan bearbeiten", icon: mdiCalendarEdit },
+      { value: "period", label: "Zeitraum planen", icon: mdiCalendarRange },
+    ];
+    return html`<ha-card class="week-card">
+      <div class="card-head">
+        <h2>Profile</h2>
+        ${this._menu(menu, (v) => (v === "today" ? this._openTodayDialog() : v === "week" ? this._openWeekDialog() : this._openPeriodDialog()))}
       </div>
+      ${oneClick ? html`<div class="today-line"><b>Heute, ${WEEKDAY_LABELS[st.weekday]}</b> · ${reason}</div>` : html`<ha-md-list>
+        <ha-md-list-item type=${period ? "text" : "button"} @click=${() => !period && this._openTodayDialog()}>
+          <div slot="start" class="today-icon">${this._icon(period ? mdiAirplane : mdiCalendarToday)}</div>
+          <span slot="overline">Heute, ${WEEKDAY_LABELS[st.weekday]}</span>
+          <span slot="headline" class="today-name">${this._dtName(st.today)}</span>
+          <span slot="supporting-text">${reason}</span>
+        </ha-md-list-item>
+      </ha-md-list>`}
+      <div class="card-content">
+        ${oneClick ? html`<ha-control-select class="profiles" .options=${options} .value=${st.today}
+          @value-changed=${(e) => e.detail.value && e.detail.value !== st.today && this._ws({ type: "heating_control/set_today", day_type: e.detail.value })}></ha-control-select>` : nothing}
+        ${this._weekMatrix(this._draft.week, st, false)}
+        ${upcoming.length ? html`<div class="list-title">Geplante Zeiträume</div>
+          <ha-md-list>${upcoming.map((p) => html`<ha-md-list-item>
+            <ha-svg-icon slot="start" .path=${mdiAirplane}></ha-svg-icon>
+            <span slot="headline">${this._dtName(p.day_type)}</span>
+            <span slot="supporting-text">${this._fmtWhen(p.start)} bis ${this._fmtWhen(p.end)}</span>
+            <ha-icon-button slot="end" .path=${mdiDeleteOutline} label="Zeitraum löschen"
+              @click=${() => this._confirm("Zeitraum löschen?", `${this._dtName(p.day_type)} von ${this._fmtWhen(p.start)} bis ${this._fmtWhen(p.end)} wird entfernt.`, "Löschen",
+                () => this._ws({ type: "heating_control/clear_period", start: p.start }))}></ha-icon-button>
+          </ha-md-list-item>`)}</ha-md-list>` : nothing}
+      </div>
+      ${st.override_active && !period ? html`<div class="card-actions">
+        <ha-button appearance="plain" @click=${() => this._ws({ type: "heating_control/set_today", day_type: st.planned })}>Zurück zum Wochenplan</ha-button>
+      </div>` : nothing}
     </ha-card>`;
+  }
+
+  // Matrix Profile × Wochentage. Anzeige: nur genutzte Profile, heute hervorgehoben, eine
+  // Umstellung für heute als Ring. Bearbeiten (im Dialog): alle Profile, Tipp setzt das Profil des Tages.
+  _weekMatrix(week, st, editable, onPick) {
+    const types = this._draft.day_types.filter((t) => editable || WEEKDAYS.some((w) => week[w] === t.id) || (st && t.id === st.today));
+    const today = st?.weekday;
+    const cell = (t, w) => {
+      const on = week[w] === t.id;
+      const isToday = !editable && w === today;
+      const effective = isToday && st.today === t.id && st.today !== week[w];
+      const cls = `cell ${on ? "on" : ""} ${effective ? "eff" : ""} ${isToday ? "today" : ""} ${isToday && st.today !== week[w] && on ? "replaced" : ""}`;
+      const label = `${WEEKDAY_LABELS[w]}: ${t.name}`;
+      return editable
+        ? html`<button class=${cls} aria-label=${label} aria-pressed=${on ? "true" : "false"} @click=${() => onPick(w, t.id)}>
+            ${on ? this._icon(mdiCheck) : nothing}</button>`
+        : html`<span class=${cls} title=${label}></span>`;
+    };
+    return html`<div class="matrix ${editable ? "editable" : ""}" role=${editable ? "group" : "table"}>
+      <span></span>
+      ${WEEKDAYS.map((w) => html`<span class="day ${w === today && !editable ? "today" : ""}">${WEEKDAY_LABELS[w].slice(0, 2)}</span>`)}
+      ${types.map((t) => html`<span class="pname">${t.name}</span>${WEEKDAYS.map((w) => cell(t, w))}`)}
+    </div>`;
+  }
+
+  // Menü (⋮) im HA-Stil; ohne ha-dropdown (ältere HA-Versionen) einfache Knöpfe
+  _menu(items, onSelect) {
+    if (customElements.get("ha-dropdown")) {
+      return html`<ha-dropdown placement="bottom-end" @wa-select=${(e) => onSelect(e.detail.item.value)}>
+        <ha-icon-button slot="trigger" .path=${mdiDotsVertical} label="Menü"></ha-icon-button>
+        ${items.map((i) => html`<ha-dropdown-item .value=${i.value}><ha-svg-icon slot="icon" .path=${i.icon}></ha-svg-icon>${i.label}</ha-dropdown-item>`)}
+      </ha-dropdown>`;
+    }
+    return html`<div class="menu-fallback">${items.map((i) => html`<ha-icon-button .path=${i.icon} .label=${i.label} title=${i.label} @click=${() => onSelect(i.value)}></ha-icon-button>`)}</div>`;
   }
 
   // ---------- Raumansicht
@@ -850,6 +888,14 @@ class HeatingControlCard extends LitElement {
     this._dialog = { kind: "period", title: "Zeitraum planen", start: localKey(start), end: localKey(end), day_type: away.id };
   }
 
+  _openTodayDialog() {
+    this._dialog = { kind: "today", title: "Profil für heute" };
+  }
+
+  _openWeekDialog() {
+    this._dialog = { kind: "week", title: "Wochenplan", week: { ...this._draft.week } };
+  }
+
   _openCopyDialog(room, tab) {
     const options = [
       ...this._draft.day_types.filter((d) => d.id !== tab).map((d) => ({ value: `t:${d.id}`, label: `Profil ${d.name} (${room.name})` })),
@@ -894,6 +940,12 @@ class HeatingControlCard extends LitElement {
         .then((ok) => { if (ok) this._dialog = null; });
       return;
     }
+    if (g.kind === "week") {
+      this._draft.week = { ...g.week };
+      this._dialog = null;
+      this._changed();
+      return;
+    }
     if (g.kind === "copy") {
       const v = g.value;
       if (!v) return;
@@ -923,7 +975,7 @@ class HeatingControlCard extends LitElement {
     const g = this._dialog;
     if (!g) return nothing;
     const upd = (k) => (e) => { this._dialog = { ...this._dialog, [k]: e.detail ? e.detail.value : e.target.value }; };
-    let content, confirm = "Speichern", danger = false;
+    let content, confirm = "Speichern", danger = false, noActions = false;
     if (g.kind === "confirm") {
       content = html`<p>${g.text}</p>`;
       confirm = g.confirmText;
@@ -939,6 +991,19 @@ class HeatingControlCard extends LitElement {
         ${this._select("Profil", g.day_type, this._draft.day_types.map((t) => ({ value: t.id, label: t.name })), (v) => { if (v) this._dialog = { ...this._dialog, day_type: v }; })}
         ${this._dateTime("Von", "start", g.start)}
         ${this._dateTime("Bis", "end", g.end)}`;
+    } else if (g.kind === "today") {
+      const st = this._data.status;
+      content = html`<p class="secondary">Gilt nur heute bis Mitternacht, danach wieder der Wochenplan.</p>
+        <ha-md-list class="pick">${this._draft.day_types.map((t) => html`<ha-md-list-item type="button"
+            @click=${() => { this._dialog = null; if (t.id !== st.today) this._ws({ type: "heating_control/set_today", day_type: t.id }); }}>
+          <span slot="headline">${t.name}</span>
+          ${t.id === st.planned ? html`<span slot="supporting-text">${st.holiday ? "Feiertag" : "Laut Wochenplan"}</span>` : nothing}
+          ${t.id === st.today ? html`<ha-svg-icon slot="end" class="checked" .path=${mdiCheck}></ha-svg-icon>` : nothing}
+        </ha-md-list-item>`)}</ha-md-list>`;
+      noActions = true;
+    } else if (g.kind === "week") {
+      content = html`<p class="secondary">Standardprofil je Wochentag. Tippe in jeder Spalte das Profil an, das an diesem Tag gilt.</p>
+        ${this._weekMatrix(g.week, null, true, (w, id) => { this._dialog = { ...g, week: { ...g.week, [w]: id } }; })}`;
     } else if (g.kind === "copy") {
       content = html`${this._select("Quelle", g.value, g.options, (v) => { this._dialog = { ...this._dialog, value: v }; })}
         <p class="secondary">Der bisherige Plan wird ersetzt.</p>`;
@@ -951,10 +1016,10 @@ class HeatingControlCard extends LitElement {
         <ha-icon-button .path=${mdiClose} label="Schließen" @click=${() => this._closeDialog()}></ha-icon-button>
       </div>
       <div class="dlg-content">${content}</div>
-      <div class="dlg-actions">
+      ${noActions ? html`<div class="dlg-end"></div>` : html`<div class="dlg-actions">
         <ha-button appearance="plain" @click=${() => this._closeDialog()}>Abbrechen</ha-button>
         <ha-button appearance="filled" variant=${danger ? "danger" : "brand"} @click=${() => this._submitDialog()}>${confirm}</ha-button>
-      </div>
+      </div>`}
     </dialog>`;
   }
 
@@ -990,9 +1055,6 @@ class HeatingControlCard extends LitElement {
     .own-title { flex: 1; font-size: var(--ha-font-size-xl, 20px); padding-left: 4px; }
     .own-header.edit .own-title { color: var(--primary-color); }
 
-    /* Profil heute */
-    ha-control-select.profiles { --control-select-thickness: 48px; --control-select-border-radius: var(--ha-border-radius-lg, 12px);
-      --control-select-color: var(--primary-color); width: 100%; }
 
     /* Raumkacheln im Stil der HA-Kachelkarte */
     .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--hc-gap, 16px); }
@@ -1014,10 +1076,40 @@ class HeatingControlCard extends LitElement {
     .tile-sub { color: var(--secondary-text-color); }
     .tile.inactive .tile-state { color: var(--secondary-text-color); }
 
-    /* Wochenplan */
-    .week { display: flex; flex-direction: column; gap: 4px; }
-    .wk { display: grid; grid-template-columns: 1fr minmax(160px, 240px); align-items: center; gap: 8px; }
-    .wk.today span { font-weight: var(--ha-font-weight-bold, 600); }
+    /* Profile: heute und Wochenplan */
+    .card-head { display: flex; align-items: center; gap: 8px; padding: 12px 4px 0 16px; }
+    .card-head h2 { flex: 1; margin: 0; font-size: var(--ha-card-header-font-size, var(--ha-font-size-2xl, 24px));
+      font-weight: var(--ha-font-weight-normal, 400); line-height: 48px; color: var(--ha-card-header-color, var(--primary-text-color)); }
+    .menu-fallback { display: flex; }
+    .today-line { padding: 4px 16px 12px; color: var(--secondary-text-color); font-size: var(--ha-font-size-m, 14px); }
+    .today-line b { color: var(--primary-text-color); font-weight: var(--ha-font-weight-medium, 500); }
+    ha-control-select.profiles { display: block; margin-bottom: 20px; --control-select-thickness: 48px;
+      --control-select-border-radius: var(--ha-border-radius-lg, 12px); --control-select-color: var(--primary-color); width: 100%; }
+    .today-icon { width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+      color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 20%, transparent); }
+    .today-name { font-size: var(--ha-font-size-l, 16px); font-weight: var(--ha-font-weight-medium, 500); }
+    .matrix { display: grid; grid-template-columns: auto repeat(7, minmax(26px, 1fr)); align-items: center; max-width: 480px;
+      row-gap: 6px; column-gap: 2px; justify-items: center; }
+    .matrix .day { font-size: var(--ha-font-size-s, 12px); color: var(--secondary-text-color); line-height: 24px; width: 100%;
+      text-align: center; border-radius: 12px; }
+    .matrix .day.today { color: var(--text-primary-color, #fff); background: var(--primary-color); font-weight: var(--ha-font-weight-medium, 500); }
+    .matrix .pname { justify-self: start; max-width: 100%; font-size: var(--ha-font-size-m, 14px); overflow: hidden;
+      text-overflow: ellipsis; white-space: nowrap; padding-right: 8px; }
+    .cell { width: 14px; height: 14px; border-radius: 50%; background: var(--divider-color); box-sizing: border-box; }
+    .cell.on { width: 22px; height: 22px; background: color-mix(in srgb, var(--primary-color) 45%, transparent); }
+    .cell.today.on { background: var(--primary-color); }
+    .cell.today.replaced { background: transparent; border: 2px dashed color-mix(in srgb, var(--primary-color) 60%, transparent); }
+    .cell.eff { width: 22px; height: 22px; background: var(--primary-color); }
+    .matrix.editable { row-gap: 4px; }
+    .matrix.editable .cell { all: unset; box-sizing: border-box; width: 32px; height: 32px; border-radius: 50%; cursor: pointer;
+      display: flex; align-items: center; justify-content: center; border: 2px solid var(--outline-color, var(--divider-color)); }
+    .matrix.editable .cell.on { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
+    .matrix.editable .cell:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+    .matrix.editable .cell ha-svg-icon { --mdc-icon-size: 18px; }
+    ha-md-list.pick { margin: 0 -24px; }
+    ha-md-list.pick ha-md-list-item { --md-list-item-leading-space: 24px; --md-list-item-trailing-space: 24px; }
+    .checked { color: var(--primary-color); }
+    .dlg-end { height: 16px; }
 
     /* Raumansicht: Thermostat */
     .thermostat { padding: 16px 0 0; }
@@ -1069,7 +1161,6 @@ class HeatingControlCard extends LitElement {
       .tile { flex-direction: column; align-items: flex-start; gap: 8px; }
       .tile-info { width: 100%; }
       .row2 { grid-template-columns: 1fr; }
-      .wk { grid-template-columns: 1fr 1.4fr; }
       dialog[open] { width: 100vw; max-width: 100vw; max-height: 100vh; margin: auto 0 0; border-radius: var(--ha-dialog-border-radius, 28px) var(--ha-dialog-border-radius, 28px) 0 0; }
     }
   `;
