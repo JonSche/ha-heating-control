@@ -17,7 +17,7 @@ async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities: AddE
 
 class EnabledSwitch(HeatingControlEntity, SwitchEntity):
     _attr_icon = "mdi:radiator"
-    _attr_name = "Aktiv"
+    _attr_translation_key = "enabled"
 
     def __init__(self, manager) -> None:
         super().__init__(manager, "enabled")

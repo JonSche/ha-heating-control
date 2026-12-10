@@ -7,13 +7,13 @@
 
 Heizpläne pro Raum mit **Profilen** (Tagestypen) für Home Assistant. Ein Montag im Homeoffice heizt anders als ein Montag im Büro. Alles wird auf einer eigenen Seite **Heizung** in der Seitenleiste bedient.
 
-> **English:** Heating Control is a Home Assistant custom integration for per-room heating schedules with day profiles (office, home office, weekend, away, custom). It adds a sidebar page with room tiles, a weekly profile plan, vacation periods, window handling and syncing of several radiator thermostats per room. The user interface is currently **German only**. Install it via HACS as a custom repository (see below).
+> **English:** Heating Control is a Home Assistant custom integration for per-room heating schedules with day profiles (office, home office, weekend, away, custom). It adds a sidebar page with room tiles, a weekly profile plan, vacation periods, window handling and syncing of several radiator thermostats per room. The user interface is available in **English and German** and follows the language of your Home Assistant user profile (other languages fall back to English). Install it via HACS as a custom repository (see below); in English the sidebar entry is called **Heating** and the entities are e.g. `select.heating_control_profile_today` and `sensor.heating_control_<room>_target_temperature`.
 
 ## Voraussetzungen
 
 - Home Assistant 2025.3 oder neuer (das Symbol der Integration erscheint ab 2026.3)
 - Heizkörperthermostate als `climate`-Entitäten, z. B. SONOFF TRVZB über ZHA. Die Zusatzfunktionen „externer Raumsensor“ und „Fenstererkennung im Thermostat“ sind auf SONOFF TRVZB zugeschnitten, der Heizplan selbst funktioniert mit jedem Thermostat
-- Oberfläche auf Deutsch
+- Oberfläche auf Deutsch oder Englisch, siehe [Sprachen](#sprachen)
 
 ## Funktionen
 
@@ -97,6 +97,8 @@ Falls die Karte nach dem Update nicht erscheint: Browser-Cache leeren bzw. App n
 - `sensor.heating_control_<raum>_sollwert` – aktueller Sollwert mit nächster Änderung als Attribute
 - `binary_sensor.heating_control_urlaub` – an, solange ein Zeitraum läuft (Attribute: Beginn, Ende, Profil, kommende Zeiträume)
 
+Die Entitäts-IDs entstehen beim ersten Einrichten aus den Namen in der Sprache von Home Assistant und ändern sich danach nicht mehr. Mit HA auf Englisch heißen sie z. B. `select.heating_control_profile_today`, `select.heating_control_weekly_schedule_monday`, `switch.heating_control_active`, `sensor.heating_control_<room>_target_temperature` und `binary_sensor.heating_control_vacation`. Die Namen der Attribute (`laut_wochenplan`, `naechste_aenderung`, …) sind in allen Sprachen gleich, damit Automationen nicht brechen; angezeigt werden sie übersetzt.
+
 ## Fenster offen
 
 - **Mit Fensterkontakten:** In der Raumansicht über den Stift die Kontakte (Geräteklasse Fenster, Tür oder Öffnung) ankreuzen. Temperatur und Verzögerung stehen unter „Einstellungen → Fenster“.
@@ -104,10 +106,20 @@ Falls die Karte nach dem Update nicht erscheint: Browser-Cache leeren bzw. App n
 
 ## Aktionen für Automationen
 
-- `heating_control.set_period` – Beginn, Ende und optional Profil (ohne Angabe „Abwesend“)
+- `heating_control.set_period` – Beginn, Ende und optional Profil (ohne Angabe das Profil „Abwesend“ bzw. „Away“, ID `abwesend`)
 - `heating_control.clear_period` – löscht den laufenden Zeitraum oder, mit Beginn, einen kommenden
 
 Zeiträume legst du auf der Seite **Heizung** in der Karte „Profile“ über das Menü ⋮ → „Zeitraum planen“ an. Sie dürfen sich nicht überschneiden (höchstens 20) und verschwinden nach dem Ende von selbst.
+
+## Sprachen
+
+Die Oberfläche gibt es auf **Deutsch** und **Englisch**. Für alles, was Home Assistant selbst anzeigt, nutzt die Integration die Standardmittel von HA: `strings.json` und `translations/de.json` bzw. `en.json` mit Einrichtungsdialog, Entitätsnamen (`translation_key`), Attributnamen, Aktionen und Fehlermeldungen (`exceptions`). Diese Texte erscheinen in der Sprache, die im HA-Benutzerprofil eingestellt ist; Entitätsnamen und die Beschriftung der Seitenleiste („Heizung“ bzw. „Heating“) richten sich nach der Systemsprache von HA.
+
+Für eigene Seiten und Karten bietet HA keine Übersetzungs-Schnittstelle. Seite und Karte bringen deshalb eine eigene Texttabelle mit (oben in `frontend/heating-control-card.js`) und wählen die Sprache aus dem Benutzerprofil (`hass.locale.language`): Deutsch für `de*`, sonst Englisch. Fehlermeldungen des Servers kommen mit Übersetzungsschlüssel und werden über `hass.loadBackendTranslation` in derselben Sprache angezeigt.
+
+Bei einer neuen Installation heißen die Standardprofile je nach Systemsprache „Büro, Homeoffice, Wochenende, Abwesend“ oder „Office, Home office, Weekend, Away“. Bestehende Profile und Räume werden nie umbenannt.
+
+**Weitere Sprache ergänzen:** `translations/<sprache>.json` nach dem Muster von `en.json` anlegen und in der Karte unter `STRINGS` eine Tabelle mit denselben Schlüsseln ergänzen (sowie `hcLang` erweitern).
 
 ## Entwicklung
 

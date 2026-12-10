@@ -19,7 +19,8 @@ PANEL_URL_PATH = "heizung"
 # Lit und Icons, von Karte und Seite gemeinsam genutzt
 VENDOR_URL = "/heating_control_static/heating-control-vendor.js"
 PANEL_COMPONENT = "heating-control-panel"
-PANEL_TITLE = "Heizung"
+# Titel in der Seitenleiste je nach Sprache von HA (Seitenleiste kennt keine Übersetzungen)
+PANEL_TITLES = {"de": "Heizung", "en": "Heating"}
 PANEL_ICON = "mdi:radiator"
 
 # Wie oft ein Sollwert nachgeprüft und notfalls erneut gesendet wird
@@ -40,13 +41,3 @@ TRV_SYNC_DELAY_S = 3
 # Innerhalb dieser Zeit gilt eine Sollwert-Meldung eines TRV, die einem von uns
 # gesendeten Wert entspricht, als Echo (keine manuelle Änderung)
 TRV_ECHO_WINDOW_S = 300
-
-WEEKDAY_LABELS = {
-    "mon": "Montag",
-    "tue": "Dienstag",
-    "wed": "Mittwoch",
-    "thu": "Donnerstag",
-    "fri": "Freitag",
-    "sat": "Samstag",
-    "sun": "Sonntag",
-}

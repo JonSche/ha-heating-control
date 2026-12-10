@@ -17,7 +17,7 @@ class PeriodBinarySensor(HeatingControlEntity, BinarySensorEntity):
     """An, solange ein Zeitraum (Urlaub o. ä.) das Profil bestimmt."""
 
     _attr_icon = "mdi:beach"
-    _attr_name = "Urlaub"
+    _attr_translation_key = "period"
 
     def __init__(self, manager) -> None:
         super().__init__(manager, "period")

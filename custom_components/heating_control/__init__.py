@@ -22,14 +22,14 @@ from .const import (
     DOMAIN,
     PANEL_COMPONENT,
     PANEL_ICON,
-    PANEL_TITLE,
+    PANEL_TITLES,
     PANEL_URL,
     PANEL_URL_PATH,
     VENDOR_URL,
     VERSION,
 )
 from .manager import HeatingControlManager
-from .model import PERIOD_FORMAT, ConfigError
+from .model import AWAY_DAY_TYPE, PERIOD_FORMAT, ConfigError, base_language
 from .websocket import async_register_websocket
 
 _LOGGER = logging.getLogger(__name__)
@@ -69,24 +69,33 @@ def _local_key(value: datetime) -> str:
 def _async_register_services(hass: HomeAssistant) -> None:
     """Dienste für Automationen: Zeitraum setzen und löschen."""
 
+    def _error(err: ConfigError) -> ServiceValidationError:
+        # Übersetzungsschlüssel aus strings.json → exceptions; HA zeigt die Meldung übersetzt
+        return ServiceValidationError(
+            str(err),
+            translation_domain=DOMAIN,
+            translation_key=err.key,
+            translation_placeholders=err.placeholders,
+        )
+
     def _manager_or_raise() -> HeatingControlManager:
         manager = get_manager(hass)
         if manager is None:
-            raise ServiceValidationError("Heating Control ist nicht eingerichtet")
+            raise _error(ConfigError("not_loaded"))
         return manager
 
     async def set_period(call: ServiceCall) -> None:
         manager = _manager_or_raise()
-        name = call.data.get("profile") or "Abwesend"
+        name = call.data.get("profile") or AWAY_DAY_TYPE
         day_type = manager.day_type_id(name)
         if day_type is None:
-            raise ServiceValidationError(f"Unbekanntes Profil: {name}")
+            raise _error(ConfigError("unknown_profile", profile=name))
         try:
             await manager.async_set_period(
                 _local_key(call.data["start"]), _local_key(call.data["end"]), day_type
             )
         except ConfigError as err:
-            raise ServiceValidationError(str(err)) from err
+            raise _error(err) from err
 
     async def clear_period(call: ServiceCall) -> None:
         manager = _manager_or_raise()
@@ -94,7 +103,7 @@ def _async_register_services(hass: HomeAssistant) -> None:
         try:
             await manager.async_clear_period(_local_key(start) if start else None)
         except ConfigError as err:
-            raise ServiceValidationError(str(err)) from err
+            raise _error(err) from err
 
     hass.services.async_register(
         DOMAIN,
@@ -151,7 +160,7 @@ async def _async_register_panel(hass: HomeAssistant) -> None:
             hass,
             frontend_url_path=PANEL_URL_PATH,
             webcomponent_name=PANEL_COMPONENT,
-            sidebar_title=PANEL_TITLE,
+            sidebar_title=PANEL_TITLES.get(base_language(hass.config.language), PANEL_TITLES["en"]),
             sidebar_icon=PANEL_ICON,
             module_url=f"{PANEL_URL}?v={version}",
             embed_iframe=False,

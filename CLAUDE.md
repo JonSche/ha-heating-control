@@ -1,6 +1,6 @@
 # Heating Control – Kontext für Claude Code
 
-Repo: https://github.com/JonSche/ha-heating-control, Domain `heating_control`, Karte `custom:heating-control-card`. Home-Assistant-Integration (HACS) für Heizpläne pro Raum mit **Tagestypen** (Büro, Homeoffice, Wochenende, Abwesend, eigene). Sprache im Code-Kommentar und in der UI: Deutsch.
+Repo: https://github.com/JonSche/ha-heating-control, Domain `heating_control`, Karte `custom:heating-control-card`. Home-Assistant-Integration (HACS) für Heizpläne pro Raum mit **Tagestypen** (Büro, Homeoffice, Wochenende, Abwesend, eigene). Code-Kommentare auf Deutsch. Oberfläche zweisprachig Deutsch/Englisch (siehe „Sprachen“ unten); Jonas nutzt Deutsch, das darf sich nicht ändern.
 
 ## Hardware des Nutzers
 
@@ -18,6 +18,14 @@ Repo: https://github.com/JonSche/ha-heating-control, Domain `heating_control`, K
 - `frontend/heating-control-vendor.js` – gebündeltes Lit 3 + benötigte MDI-Icon-Pfade (esbuild, Anleitung im Kopf der Karte). Karte und Panel laden es mit derselben `?v=`-Kennung; neue Icons dort ergänzen
 - `frontend/heating-control-panel.js` – Seitenleisten-Seite `/heizung` (panel_custom, Lit), bettet die Karte ein; registriert in `async_setup_entry`, entfernt in `async_remove_entry` (nicht beim Reload). Eigene Kopfleiste wie HA-Seiten: Menü bzw. Zurück-Pfeil (Raumansicht), Titel, Stift. Setzt `header_settings: true`: Stift → `card.editing = true` (Leiste in Bearbeiten-Farbe, ✕ und „Fertig“); Übersicht zeigt dann allgemeine Einstellungen, Raumansicht die Raum-Einstellungen; die Karte meldet Ansichtswechsel per Event `heating-control-view`. Als normale Dashboard-Karte hat die Karte eine eigene kleine Kopfzeile mit Zurück-Pfeil und Stift
 - Registry-Falle (HA 2026.x): HA installiert eine Polyfill für die Element-Registry erst nach dem Laden der Extra-Module. Die Karte registriert sich daher erst nach `whenDefined("home-assistant")`; das Panel ist ein LitElement, damit Eigenschaften, die HA vor dem Registrieren setzt (`hass`, `narrow`, `panel`), nicht verloren gehen (vorher blieb die Seite leer)
+
+## Sprachen
+
+- Backend mit HA-Standardmitteln: `strings.json` (= `translations/en.json`, Englisch ist Quelle) und `translations/de.json`. Entitätsnamen über `translation_key` (Sensor je Raum mit Platzhalter `{room}`; beim Umbenennen wird der gecachte `name` per `delattr` verworfen), Attributnamen unter `state_attributes` (Schlüssel wie `laut_wochenplan` bleiben, sonst brechen Automationen), Fehler unter `exceptions`
+- `model.ConfigError(key, **platzhalter)`: Schlüssel aus `exceptions`, `str()` ist Englisch, `.message(sprache)` übersetzt (Texte werden beim Import aus `translations/*.json` geladen, nicht im Event-Loop). Dienste werfen `ServiceValidationError` mit `translation_key`, Websocket-Fehler tragen `translation_key`/`translation_placeholders`; die Karte übersetzt sie per `hass.loadBackendTranslation("exceptions", "heating_control")`
+- Neue Fehler: Schlüssel in alle drei JSON-Dateien eintragen (hassfest prüft das Schema)
+- Karte/Panel: eigene Tabelle `STRINGS` (de/en) oben in `heating-control-card.js`, `hcLocalize(hass, key, vars)`/`this._t()`; Sprache aus `hass.locale.language` (`de*` → Deutsch, sonst Englisch). Das Panel holt `hcLocalize` per Import aus der Karte
+- Seitenleisten-Titel („Heizung“/„Heating“), Gerätemodell und Namen der Standardprofile (neue Installation) nach `hass.config.language`; Profil-IDs bleiben deutsch (`buero`, `abwesend`, …). Tests laufen per Fixture auf Deutsch, `test_english` prüft Englisch
 
 ## Verhaltensregeln (bewusst so entschieden)
 

@@ -80,7 +80,7 @@ class HeatingControlManager:
         )
         # Beim Start geladene manuelle Änderungen, werden beim ersten Auswerten übernommen
         self._restored: dict[str, Any] = {}
-        self.config: dict[str, Any] = default_config()
+        self.config: dict[str, Any] = default_config(hass.config.language)
         self._unsubs: list = []
         self._room_unsubs: list = []
         # Laufzeitzustand pro Raum
@@ -110,7 +110,7 @@ class HeatingControlManager:
                 self.config = validate_config(stored)
             except ConfigError as err:
                 _LOGGER.error("Gespeicherte Heating Control-Konfiguration ungültig (%s), nutze Standard", err)
-                self.config = default_config()
+                self.config = default_config(self.hass.config.language)
         runtime = await self._runtime_store.async_load()
         if isinstance(runtime, dict) and isinstance(runtime.get("rooms"), dict):
             self._restored = runtime["rooms"]
@@ -284,7 +284,7 @@ class HeatingControlManager:
 
     async def async_set_today(self, day_type_id: str) -> None:
         if day_type_id not in {d["id"] for d in self.config["day_types"]}:
-            raise ConfigError(f"Unbekannter Tagestyp: {day_type_id}")
+            raise ConfigError("unknown_day_type", day_type=day_type_id)
         today = dt_util.now().date()
         planned, _ = planned_day_type(self.config, today, self._workday_on())
         self.config["override"] = (
@@ -296,11 +296,11 @@ class HeatingControlManager:
     async def async_set_period(self, start: str, end: str, day_type_id: str) -> None:
         """Zeitraum (z. B. Urlaub) eintragen: das Profil gilt von Beginn bis Ende."""
         if day_type_id not in {d["id"] for d in self.config["day_types"]}:
-            raise ConfigError(f"Unbekannter Tagestyp: {day_type_id}")
-        start = parse_period_time(start, "Beginn")
-        end = parse_period_time(end, "Ende")
+            raise ConfigError("unknown_day_type", day_type=day_type_id)
+        start = parse_period_time(start, "start")
+        end = parse_period_time(end, "end")
         if end <= self._now_key():
-            raise ConfigError("Das Ende liegt in der Vergangenheit")
+            raise ConfigError("end_in_past")
         periods = validate_periods(
             [
                 *(self.config.get("periods") or []),
@@ -318,19 +318,19 @@ class HeatingControlManager:
         if start is None:
             target = self.current_period()
             if target is None:
-                raise ConfigError("Es läuft gerade kein Zeitraum")
+                raise ConfigError("no_running_period")
         else:
-            start = parse_period_time(start, "Beginn")
+            start = parse_period_time(start, "start")
             target = next((p for p in periods if p["start"] == start), None)
             if target is None:
-                raise ConfigError("Kein Zeitraum mit diesem Beginn")
+                raise ConfigError("no_period_with_start")
         self.config["periods"] = [p for p in periods if p is not target]
         await self._async_persist()
         await self.async_evaluate()
 
     async def async_set_week(self, weekday: str, day_type_id: str) -> None:
         if weekday not in WEEKDAYS or day_type_id not in {d["id"] for d in self.config["day_types"]}:
-            raise ConfigError("Ungültiger Wochentag oder Tagestyp")
+            raise ConfigError("invalid_weekday_or_day_type")
         self.config["week"][weekday] = day_type_id
         await self._async_persist()
         await self.async_evaluate()
@@ -824,7 +824,7 @@ class HeatingControlManager:
         """Manueller Sollwert aus der Karte, gilt bis zum nächsten Planblock."""
         room = self.room(room_id)
         if room is None:
-            raise ConfigError("Unbekannter Raum")
+            raise ConfigError("unknown_room")
         temp = round(float(temp) * 2) / 2
         self._cancel_sync(room_id)
         self._window_override(room_id)
