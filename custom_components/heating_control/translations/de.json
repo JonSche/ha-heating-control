@@ -273,6 +273,9 @@
     },
     "room_wall_thermostat_is_trv": {
       "message": "{room}: Wandthermostat darf nicht zugleich Heizkörperthermostat sein"
+    },
+    "no_recorder": {
+      "message": "Kein Verlauf verfügbar: der Recorder ist nicht aktiv"
     }
   },
   "services": {

@@ -273,6 +273,9 @@
     },
     "room_wall_thermostat_is_trv": {
       "message": "{room}: the wall thermostat cannot also be a radiator thermostat"
+    },
+    "no_recorder": {
+      "message": "No history available: the recorder is not active"
     }
   },
   "services": {

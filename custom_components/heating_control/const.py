@@ -1,7 +1,7 @@
 """Konstanten für Heating Control."""
 
 DOMAIN = "heating_control"
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 
 STORAGE_KEY = "heating_control"
 STORAGE_VERSION = 1
@@ -18,6 +18,8 @@ PANEL_URL = "/heating_control_static/heating-control-panel.js"
 PANEL_URL_PATH = "heizung"
 # Lit und Icons, von Karte und Seite gemeinsam genutzt
 VENDOR_URL = "/heating_control_static/heating-control-vendor.js"
+# Tab „Verlauf“ der Seite, wird erst beim Öffnen geladen
+HISTORY_URL = "/heating_control_static/heating-control-history.js"
 PANEL_COMPONENT = "heating-control-panel"
 # Titel in der Seitenleiste je nach Sprache von HA (Seitenleiste kennt keine Übersetzungen)
 PANEL_TITLES = {"de": "Heizung", "en": "Heating"}
