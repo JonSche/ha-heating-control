@@ -27,6 +27,7 @@ from .const import (
     PANEL_URL,
     PANEL_URL_PATH,
     VENDOR_URL,
+    HISTORY_URL,
     VERSION,
 )
 from .manager import HeatingControlManager
@@ -47,7 +48,12 @@ FRONTEND_DIR = Path(__file__).parent / "frontend"
 def _frontend_version() -> str:
     """Version plus Prüfsumme der Frontend-Dateien, damit Browser nach jeder Änderung neu laden."""
     digest = hashlib.sha256()
-    for name in ("heating-control-card.js", "heating-control-panel.js", "heating-control-vendor.js"):
+    for name in (
+        "heating-control-card.js",
+        "heating-control-panel.js",
+        "heating-control-vendor.js",
+        "heating-control-history.js",
+    ):
         digest.update((FRONTEND_DIR / name).read_bytes())
     return f"{VERSION}-{digest.hexdigest()[:8]}"
 
@@ -139,6 +145,7 @@ async def _async_register_card(hass: HomeAssistant) -> None:
                 StaticPathConfig(CARD_URL, str(FRONTEND_DIR / "heating-control-card.js"), False),
                 StaticPathConfig(PANEL_URL, str(FRONTEND_DIR / "heating-control-panel.js"), False),
                 StaticPathConfig(VENDOR_URL, str(FRONTEND_DIR / "heating-control-vendor.js"), False),
+                StaticPathConfig(HISTORY_URL, str(FRONTEND_DIR / "heating-control-history.js"), False),
             ]
         )
         version = await hass.async_add_executor_job(_frontend_version)

@@ -12,6 +12,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .const import DOMAIN, SIGNAL_UPDATED
 from .model import ConfigError
+from .room_history import RANGES, async_room_history
 
 
 def _manager(hass: HomeAssistant):
@@ -34,6 +35,7 @@ def async_register_websocket(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_reset_manual)
     websocket_api.async_register_command(hass, ws_set_period)
     websocket_api.async_register_command(hass, ws_clear_period)
+    websocket_api.async_register_command(hass, ws_history)
 
 
 def _not_loaded(connection, msg) -> None:
@@ -187,3 +189,30 @@ async def ws_clear_period(hass: HomeAssistant, connection, msg: dict[str, Any]) 
         _send_error(connection, msg, "invalid", err)
         return
     connection.send_result(msg["id"])
+
+
+# Verlauf eines Raums (nur lesend, für alle Nutzer)
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "heating_control/history",
+        vol.Required("room_id"): str,
+        vol.Required("range"): vol.In(list(RANGES)),
+        vol.Optional("offset", default=0): vol.All(vol.Coerce(int), vol.Range(min=0, max=50)),
+    }
+)
+@websocket_api.async_response
+async def ws_history(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
+    manager = _manager(hass)
+    if manager is None:
+        _not_loaded(connection, msg)
+        return
+    room = manager.room(msg["room_id"])
+    if room is None:
+        _send_error(connection, msg, "invalid", ConfigError("unknown_room"))
+        return
+    if "recorder" not in hass.config.components:
+        _send_error(connection, msg, "no_recorder", ConfigError("no_recorder"))
+        return
+    connection.send_result(
+        msg["id"], await async_room_history(hass, manager, room, msg["range"], msg["offset"])
+    )
