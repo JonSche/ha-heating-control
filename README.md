@@ -96,9 +96,11 @@ Falls die Karte nach dem Update nicht erscheint: Browser-Cache leeren bzw. App n
 - `select.heating_control_wochenplan_<tag>` – Wochenplan
 - `switch.heating_control_aktiv`
 - `sensor.heating_control_<raum>_sollwert` – aktueller Sollwert mit nächster Änderung als Attribute
+- `sensor.heating_control_<raum>_raumtemperatur` – gemessene Raumtemperatur (externer Raumsensor, sonst Mittel der Thermostate). Home Assistant speichert dafür Langzeitstatistik, der Verlauf bleibt also dauerhaft erhalten
+- `binary_sensor.heating_control_<raum>_heizt` – an, solange mindestens ein Thermostat des Raums heizt (`hvac_action`); unbekannt, wenn die Thermostate das nicht melden
 - `binary_sensor.heating_control_urlaub` – an, solange ein Zeitraum läuft (Attribute: Beginn, Ende, Profil, kommende Zeiträume)
 
-Die Entitäts-IDs entstehen beim ersten Einrichten aus den Namen in der Sprache von Home Assistant und ändern sich danach nicht mehr. Mit HA auf Englisch heißen sie z. B. `select.heating_control_profile_today`, `select.heating_control_weekly_schedule_monday`, `switch.heating_control_active`, `sensor.heating_control_<room>_target_temperature` und `binary_sensor.heating_control_vacation`. Die Namen der Attribute (`laut_wochenplan`, `naechste_aenderung`, …) sind in allen Sprachen gleich, damit Automationen nicht brechen; angezeigt werden sie übersetzt.
+Die Entitäts-IDs entstehen beim ersten Einrichten aus den Namen in der Sprache von Home Assistant und ändern sich danach nicht mehr. Mit HA auf Englisch heißen sie z. B. `select.heating_control_profile_today`, `select.heating_control_weekly_schedule_monday`, `switch.heating_control_active`, `sensor.heating_control_<room>_target_temperature`, `sensor.heating_control_<room>_room_temperature`, `binary_sensor.heating_control_<room>_heating` und `binary_sensor.heating_control_vacation`. Die Namen der Attribute (`laut_wochenplan`, `naechste_aenderung`, …) sind in allen Sprachen gleich, damit Automationen nicht brechen; angezeigt werden sie übersetzt.
 
 ## Fenster offen
 

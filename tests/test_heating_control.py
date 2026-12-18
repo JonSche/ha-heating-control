@@ -1071,6 +1071,10 @@ async def test_english(hass, freezer, fake, hass_ws_client):
     await hass.async_block_till_done()
     sensor = hass.states.get("sensor.heating_control_living_room_target_temperature")
     assert sensor.attributes["friendly_name"] == "Heating Control Lounge target temperature"
+    temp = hass.states.get("sensor.heating_control_living_room_room_temperature")
+    assert temp.attributes["friendly_name"] == "Heating Control Lounge room temperature"
+    heating = hass.states.get("binary_sensor.heating_control_living_room_heating")
+    assert heating.attributes["friendly_name"] == "Heating Control Lounge heating"
 
     # Dienst ohne Profil nimmt „Away“ (ID abwesend); Fehler mit Übersetzungsschlüssel
     await hass.services.async_call(
@@ -1103,3 +1107,57 @@ async def test_german_error_text_over_websocket(hass, freezer, fake, hass_ws_cli
     msg = await client.receive_json()
     assert msg["error"]["message"] == "Es läuft gerade kein Zeitraum"
     assert msg["error"]["translation_key"] == "no_running_period"
+
+
+# ---------------------------------------------------------------- Messwerte für den Verlauf
+
+
+async def test_room_temperature_sensor_follows_trvs_and_external_sensor(hass, freezer, fake):
+    fake.add_climate("climate.trv_wz", current_temperature=19.0)
+    fake.add_climate("climate.trv_wz2", current_temperature=20.0)
+    await setup(hass, freezer, [room(climate_entities=["climate.trv_wz", "climate.trv_wz2"])])
+    sensor = hass.states.get("sensor.heating_control_wohnzimmer_raumtemperatur")
+    assert sensor.state == "19.5"
+    assert sensor.attributes["state_class"] == "measurement"
+    assert sensor.attributes["unit_of_measurement"] == "°C"
+
+    # Messwert am TRV ändert sich → Sensor folgt sofort, ohne Minutentakt
+    attrs = dict(hass.states.get("climate.trv_wz2").attributes, current_temperature=21.0)
+    hass.states.async_set("climate.trv_wz2", "heat", attrs)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.heating_control_wohnzimmer_raumtemperatur").state == "20.0"
+
+    # Externer Raumsensor hat Vorrang, Wert auf 0,1 °C gerundet
+    hass.states.async_set("sensor.raum_wz", "21.26", {"unit_of_measurement": "°C"})
+    manager = hass.config_entries.async_entries(DOMAIN)[0].runtime_data
+    cfg = dict(manager.config)
+    cfg["rooms"] = [room(climate_entities=["climate.trv_wz", "climate.trv_wz2"], temp_sensor="sensor.raum_wz")]
+    await manager.async_save_config(cfg)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.heating_control_wohnzimmer_raumtemperatur").state == "21.3"
+    hass.states.async_set("sensor.raum_wz", "20.84", {"unit_of_measurement": "°C"})
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.heating_control_wohnzimmer_raumtemperatur").state == "20.8"
+
+
+async def test_room_heating_binary_sensor(hass, freezer, fake):
+    fake.add_climate("climate.trv_wz")
+    fake.add_climate("climate.trv_wz2")
+    await setup(hass, freezer, [room(climate_entities=["climate.trv_wz", "climate.trv_wz2"])])
+    # Kein Thermostat meldet hvac_action → unbekannt
+    assert hass.states.get("binary_sensor.heating_control_wohnzimmer_heizt").state == "unknown"
+
+    def action(entity_id, value):
+        attrs = dict(hass.states.get(entity_id).attributes, hvac_action=value)
+        hass.states.async_set(entity_id, hass.states.get(entity_id).state, attrs)
+
+    action("climate.trv_wz", "idle")
+    action("climate.trv_wz2", "idle")
+    await hass.async_block_till_done()
+    assert hass.states.get("binary_sensor.heating_control_wohnzimmer_heizt").state == "off"
+    action("climate.trv_wz2", "heating")
+    await hass.async_block_till_done()
+    assert hass.states.get("binary_sensor.heating_control_wohnzimmer_heizt").state == "on"
+    hass.states.async_set("climate.trv_wz2", "unavailable", {})
+    await hass.async_block_till_done()
+    assert hass.states.get("binary_sensor.heating_control_wohnzimmer_heizt").state == "off"

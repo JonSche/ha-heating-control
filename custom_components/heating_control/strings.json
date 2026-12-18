@@ -28,6 +28,13 @@
             "name": "Profile"
           }
         }
+      },
+      "room_heating": {
+        "name": "{room} heating",
+        "state": {
+          "on": "Heating",
+          "off": "Idle"
+        }
       }
     },
     "select": {
@@ -96,6 +103,9 @@
             "name": "Room temperature"
           }
         }
+      },
+      "room_temperature": {
+        "name": "{room} room temperature"
       }
     },
     "switch": {

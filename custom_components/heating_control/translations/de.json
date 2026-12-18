@@ -28,6 +28,13 @@
             "name": "Profil"
           }
         }
+      },
+      "room_heating": {
+        "name": "{room} heizt",
+        "state": {
+          "on": "Heizt",
+          "off": "Heizt nicht"
+        }
       }
     },
     "select": {
@@ -96,6 +103,9 @@
             "name": "Raumtemperatur"
           }
         }
+      },
+      "room_temperature": {
+        "name": "{room} Raumtemperatur"
       }
     },
     "switch": {
