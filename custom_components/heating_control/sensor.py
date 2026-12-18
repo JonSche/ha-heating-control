@@ -1,4 +1,4 @@
-"""Sensor pro Raum: aktueller Sollwert laut Heating Control."""
+"""Sensoren pro Raum: aktueller Sollwert und gemessene Raumtemperatur."""
 
 from __future__ import annotations
 
@@ -9,12 +9,16 @@ from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .entity import HeatingControlEntity
+from .entity import HeatingControlEntity, RoomEntityMixin
 
 
 async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities: AddEntitiesCallback) -> None:
     manager = entry.runtime_data
-    async_add_entities(RoomTargetSensor(manager, room["id"]) for room in manager.config["rooms"])
+    rooms = manager.config["rooms"]
+    async_add_entities(
+        [RoomTargetSensor(manager, room["id"]) for room in rooms]
+        + [RoomTemperatureSensor(manager, room["id"]) for room in rooms]
+    )
 
 
 class RoomTargetSensor(HeatingControlEntity, SensorEntity):
@@ -73,3 +77,35 @@ class RoomTargetSensor(HeatingControlEntity, SensorEntity):
             "naechster_sollwert": status["next_temp"],
             "raumtemperatur": status["current_temperature"],
         }
+
+
+class RoomTemperatureSensor(RoomEntityMixin, HeatingControlEntity, SensorEntity):
+    """Gemessene Raumtemperatur (externer Sensor oder Mittel der TRVs).
+
+    Mit state_class measurement legt der Recorder Langzeitstatistik an
+    (Stundenmittel/-min/-max, wird nie gelöscht) – Grundlage für den Verlauf.
+    """
+
+    _attr_device_class = SensorDeviceClass.TEMPERATURE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+    _attr_suggested_display_precision = 1
+    _attr_translation_key = "room_temperature"
+
+    def __init__(self, manager, room_id: str) -> None:
+        super().__init__(manager, f"room_{room_id}_temperature")
+        self._init_room(room_id)
+
+    def _source_entities(self, room: dict) -> list[str]:
+        if room.get("temp_sensor"):
+            return [room["temp_sensor"]]
+        return list(room["climate_entities"])
+
+    @property
+    def native_value(self) -> float | None:
+        room = self.manager.room(self._room_id)
+        if room is None:
+            return None
+        value = self.manager.room_temperature(room)
+        # auf 0,1 °C runden: weniger Rauschen und weniger Zeilen im Recorder
+        return round(value, 1) if value is not None else None

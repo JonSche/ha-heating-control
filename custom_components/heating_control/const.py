@@ -1,7 +1,7 @@
 """Konstanten für Heating Control."""
 
 DOMAIN = "heating_control"
-VERSION = "0.1.0"
+VERSION = "1.2.0"
 
 STORAGE_KEY = "heating_control"
 STORAGE_VERSION = 1
