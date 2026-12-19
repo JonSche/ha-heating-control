@@ -120,6 +120,8 @@ const STRINGS = {
     external_hint: "Zum Beispiel für SONOFF TRVZB",
     window_contacts: "Fensterkontakte",
     window_contacts_hint: "Der Raum geht auf Frostschutz, solange ein Fenster offen ist.",
+    room_window_delay: "Verzögerung in diesem Raum",
+    room_window_delay_hint: "So lange muss das Fenster offen sein, bis die Heizung runterregelt. Leer = allgemeine Einstellung ({s} s).",
     no_contacts: "Keine Fenster- oder Türkontakte gefunden. Ohne Kontakte kann die eigene Erkennung der Thermostate helfen (Einstellungen → Fenster).",
     delete_room_q: "Raum „{room}“ löschen?",
     delete_room_text: "Der Raum wird mit allen Heizplänen gelöscht. Die Thermostate selbst bleiben unverändert.",
@@ -296,6 +298,8 @@ const STRINGS = {
     external_hint: "For example for SONOFF TRVZB",
     window_contacts: "Window contacts",
     window_contacts_hint: "The room switches to frost protection while a window is open.",
+    room_window_delay: "Delay in this room",
+    room_window_delay_hint: "How long the window must be open before the heating turns down. Empty = general setting ({s} s).",
     no_contacts: "No window or door contacts found. Without contacts, the thermostats’ own detection can help (Settings → Window).",
     delete_room_q: "Delete room “{room}”?",
     delete_room_text: "The room is deleted with all of its schedules. The thermostats themselves stay unchanged.",
@@ -1191,6 +1195,16 @@ class HeatingControlCard extends LitElement {
             }, { multiple: true, mode: "list" })}`
           : html`<div class="secondary">${this._t("no_contacts")}</div>`}
         </div>
+        ${(r.window_sensors || []).length ? this._fieldRow(this._t("room_window_delay"),
+          this._t("room_window_delay_hint", { s: this._draft.window_delay ?? 60 }),
+          html`<ha-selector .hass=${this.hass}
+            .selector=${{ number: { min: 0, max: 600, step: 10, mode: "box", unit_of_measurement: "s" } }}
+            .value=${r.window_delay ?? undefined}
+            @value-changed=${(e) => {
+              const v = num(e.detail.value);
+              if (v == null) { r.window_delay = null; this._changed(); }
+              else if (v >= 0 && v <= 600) { r.window_delay = v; this._changed(); }
+            }}></ha-selector>`) : nothing}
       </ha-card>
       <ha-card>
         <div class="card-actions danger-actions">

@@ -870,6 +870,16 @@ def test_window_validation():
         validate_config({**default_config(), "window_delay": 601})
     with pytest.raises(ConfigError):
         validate_config({**default_config(), "window_delay": "bald"})
+    # Eigene Verzögerung je Raum: leer = allgemeine Einstellung
+    assert cfg["rooms"][0]["window_delay"] is None
+    cfg = validate_config({**default_config(), "rooms": [room(window_delay=300)]})
+    assert cfg["rooms"][0]["window_delay"] == 300
+    cfg = validate_config({**default_config(), "rooms": [room(window_delay="")]})
+    assert cfg["rooms"][0]["window_delay"] is None
+    with pytest.raises(ConfigError):
+        validate_config({**default_config(), "rooms": [room(window_delay=601)]})
+    with pytest.raises(ConfigError):
+        validate_config({**default_config(), "rooms": [room(window_delay="bald")]})
 
 
 async def test_window_lowers_after_delay_and_restores(hass, freezer, fake):
@@ -972,6 +982,18 @@ async def test_window_settings_used(hass, freezer, fake):
     contact(hass, "on")
     await hass.async_block_till_done()  # ohne Verzögerung sofort
     assert hass.states.get("climate.trv_wz").attributes["temperature"] == 10.0
+
+
+async def test_room_window_delay_overrides_general(hass, freezer, fake):
+    fake.add_climate("climate.trv_wz")
+    contact(hass, "off")
+    await setup(hass, freezer, [room(window_sensors=[CONTACT], window_delay=300)])
+    contact(hass, "on")
+    await hass.async_block_till_done()
+    await tick(hass, freezer, "2026-12-07 05:32:00+01:00")  # nach 60 s allgemein: noch nichts
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 17.0
+    await tick(hass, freezer, "2026-12-07 05:35:05+01:00")  # nach 300 s im Raum
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 7.0
 
 
 async def test_trv_window_detection_switch_turned_on(hass, freezer, fake):
