@@ -247,6 +247,9 @@
     "window_delay_range": {
       "message": "Fenster-Verzögerung muss zwischen 0 und {max} Sekunden liegen"
     },
+    "room_window_delay_range": {
+      "message": "Raum {room}: Fenster-Verzögerung muss zwischen 0 und {max} Sekunden liegen"
+    },
     "too_many_rooms": {
       "message": "Höchstens {max} Räume erlaubt"
     },

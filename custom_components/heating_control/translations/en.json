@@ -247,6 +247,9 @@
     "window_delay_range": {
       "message": "Open window delay must be between 0 and {max} seconds"
     },
+    "room_window_delay_range": {
+      "message": "Room {room}: open window delay must be between 0 and {max} seconds"
+    },
     "too_many_rooms": {
       "message": "At most {max} rooms are allowed"
     },

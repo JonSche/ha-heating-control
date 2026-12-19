@@ -120,6 +120,8 @@ const STRINGS = {
     external_hint: "Zum Beispiel für SONOFF TRVZB",
     window_contacts: "Fensterkontakte",
     window_contacts_hint: "Der Raum geht auf Frostschutz, solange ein Fenster offen ist.",
+    room_window_delay: "Verzögerung in diesem Raum",
+    room_window_delay_hint: "Leer lassen für die allgemeine Einstellung ({sec} s)",
     no_contacts: "Keine Fenster- oder Türkontakte gefunden. Ohne Kontakte kann die eigene Erkennung der Thermostate helfen (Einstellungen → Fenster).",
     delete_room_q: "Raum „{room}“ löschen?",
     delete_room_text: "Der Raum wird mit allen Heizplänen gelöscht. Die Thermostate selbst bleiben unverändert.",
@@ -296,6 +298,8 @@ const STRINGS = {
     external_hint: "For example for SONOFF TRVZB",
     window_contacts: "Window contacts",
     window_contacts_hint: "The room switches to frost protection while a window is open.",
+    room_window_delay: "Delay in this room",
+    room_window_delay_hint: "Leave empty to use the general setting ({sec} s)",
     no_contacts: "No window or door contacts found. Without contacts, the thermostats’ own detection can help (Settings → Window).",
     delete_room_q: "Delete room “{room}”?",
     delete_room_text: "The room is deleted with all of its schedules. The thermostats themselves stay unchanged.",
@@ -1191,6 +1195,14 @@ class HeatingControlCard extends LitElement {
             }, { multiple: true, mode: "list" })}`
           : html`<div class="secondary">${this._t("no_contacts")}</div>`}
         </div>
+        ${(r.window_sensors || []).length ? this._fieldRow(this._t("room_window_delay"),
+          this._t("room_window_delay_hint", { sec: this._draft.window_delay ?? 60 }),
+          html`<ha-selector .hass=${this.hass}
+            .selector=${{ number: { min: 0, max: 600, step: 10, mode: "box", unit_of_measurement: "s" } }}
+            .value=${r.window_delay ?? null}
+            @value-changed=${(e) => { const v = num(e.detail.value);
+              if (v == null) { r.window_delay = null; this._changed(); }
+              else if (v >= 0 && v <= 600) { r.window_delay = Math.round(v); this._changed(); } }}></ha-selector>`) : nothing}
       </ha-card>
       <ha-card>
         <div class="card-actions danger-actions">
@@ -1349,7 +1361,7 @@ class HeatingControlCard extends LitElement {
       if (g.mode === "rename") d.day_types[g.index].name = name;
       else if (g.mode === "room") {
         const id = slug(name, new Set(d.rooms.map((r) => r.id)));
-        d.rooms.push({ id, name, climate_entities: [], temp_sensor: null, wall_thermostat: null, external_sensor: false, window_sensors: [], schedules: {}, same_as: {} });
+        d.rooms.push({ id, name, climate_entities: [], temp_sensor: null, wall_thermostat: null, external_sensor: false, window_sensors: [], window_delay: null, schedules: {}, same_as: {} });
         this._openRoom(id);
       } else {
         const id = slug(name, new Set(d.day_types.map((t) => t.id)));

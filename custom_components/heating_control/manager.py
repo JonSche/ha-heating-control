@@ -769,7 +769,9 @@ class HeatingControlManager:
                 ):
                     await self._async_set_window(current, True)
 
-            delay = self.config.get("window_delay", 0)
+            delay = room.get("window_delay")
+            if delay is None:
+                delay = self.config.get("window_delay", 0)
             if delay <= 0:
                 await _opened(dt_util.utcnow(), room_id)
             else:

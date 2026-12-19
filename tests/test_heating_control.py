@@ -974,6 +974,39 @@ async def test_window_settings_used(hass, freezer, fake):
     assert hass.states.get("climate.trv_wz").attributes["temperature"] == 10.0
 
 
+def test_room_window_delay_validation():
+    cfg = validate_config({**default_config(), "rooms": [room(window_sensors=[CONTACT])]})
+    assert cfg["rooms"][0]["window_delay"] is None  # ohne Angabe: allgemeine Einstellung
+    cfg = validate_config(
+        {**default_config(), "rooms": [room(window_sensors=[CONTACT], window_delay="300")]}
+    )
+    assert cfg["rooms"][0]["window_delay"] == 300
+    for bad in (601, -1, "bald"):
+        with pytest.raises(ConfigError) as err:
+            validate_config({**default_config(), "rooms": [room(window_delay=bad)]})
+        assert err.value.key == "room_window_delay_range"
+
+
+async def test_room_window_delay_overrides_general(hass, freezer, fake):
+    fake.add_climate("climate.trv_wz")
+    contact(hass, "off")
+    await setup(
+        hass,
+        freezer,
+        [room(window_sensors=[CONTACT], window_delay=120)],
+        window_temp=10,
+        window_delay=0,
+    )
+    before = hass.states.get("climate.trv_wz").attributes["temperature"]
+    contact(hass, "on")
+    await hass.async_block_till_done()  # Raum wartet 120 s statt sofort
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == before
+    await tick(hass, freezer, "2026-12-07 05:31:00+01:00")
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == before
+    await tick(hass, freezer, "2026-12-07 05:32:05+01:00")
+    assert hass.states.get("climate.trv_wz").attributes["temperature"] == 10.0
+
+
 async def test_trv_window_detection_switch_turned_on(hass, freezer, fake):
     from homeassistant.helpers import device_registry as dr, entity_registry as er
 

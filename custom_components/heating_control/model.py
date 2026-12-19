@@ -425,6 +425,17 @@ def validate_config(raw: Any) -> dict[str, Any]:
             )
         ):
             raise ConfigError("room_window_sensors_domain", room=name)
+        # Eigene Fenster-Verzögerung des Raums; None = allgemeine Einstellung
+        room_delay = item.get("window_delay")
+        if room_delay is not None and room_delay != "":
+            try:
+                room_delay = int(room_delay)
+            except (TypeError, ValueError) as err:
+                raise ConfigError("room_window_delay_range", room=name, max=MAX_WINDOW_DELAY) from err
+            if not 0 <= room_delay <= MAX_WINDOW_DELAY:
+                raise ConfigError("room_window_delay_range", room=name, max=MAX_WINDOW_DELAY)
+        else:
+            room_delay = None
         wall = item.get("wall_thermostat") or None
         if wall is not None and (not isinstance(wall, str) or not wall.startswith("climate.")):
             raise ConfigError("room_wall_thermostat_domain", room=name)
@@ -441,6 +452,7 @@ def validate_config(raw: Any) -> dict[str, Any]:
                 "schedules": schedules,
                 "same_as": same_as,
                 "window_sensors": list(dict.fromkeys(window_sensors)),
+                "window_delay": room_delay,
             }
         )
 
