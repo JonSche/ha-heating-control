@@ -12,7 +12,7 @@ const VERSION_QUERY = new URL(import.meta.url).search;
 const {
   LitElement, html, css, nothing, repeat,
   mdiRadiator, mdiRadiatorOff, mdiMinus, mdiPlus, mdiDeleteOutline, mdiPencil, mdiClose,
-  mdiHandBackRight, mdiAlertCircle, mdiWindowOpenVariant, mdiAirplane, mdiContentCopy,
+  mdiHandBackRight, mdiAlertCircle, mdiWindowOpenVariant, mdiWindowClosedVariant, mdiAirplane, mdiContentCopy,
   mdiCalendarRange, mdiArrowLeft, mdiHomePlus, mdiPlaylistPlus,
   mdiDotsVertical, mdiCalendarEdit, mdiCalendarToday, mdiCheck,
 } = await import(new URL(`./heating-control-vendor.js${VERSION_QUERY}`, import.meta.url).href);
@@ -32,6 +32,9 @@ const STRINGS = {
     sub_off: "Thermostat aus",
     sub_paused: "Pausiert",
     window_open: "Fenster offen",
+    window_closed: "Fenster zu",
+    contact_open: "Offen",
+    contact_closed: "Zu",
     sub_manual_until: "Manuell bis {time}",
     sub_manual_midnight: "Manuell bis Mitternacht",
     sub_from: "Ab {time}: {temp}",
@@ -210,6 +213,9 @@ const STRINGS = {
     sub_off: "Thermostat off",
     sub_paused: "Paused",
     window_open: "Window open",
+    window_closed: "Window closed",
+    contact_open: "Open",
+    contact_closed: "Closed",
     sub_manual_until: "Manual until {time}",
     sub_manual_midnight: "Manual until midnight",
     sub_from: "From {time}: {temp}",
@@ -550,6 +556,7 @@ class HeatingControlCard extends LitElement {
       ids.push(...r.climate_entities);
       if (r.temp_sensor) ids.push(r.temp_sensor);
       if (r.wall_thermostat) ids.push(r.wall_thermostat);
+      ids.push(...(r.window_sensors || []));
     }
     return ids.map((id) => {
       const s = this.hass.states[id];
@@ -859,11 +866,43 @@ class HeatingControlCard extends LitElement {
       <div class="grid">${repeat(this._draft.rooms, (r) => r.id, (r) => this._renderTile(r))}</div>`;
   }
 
+  // Zustand eines Fensterkontakts: "open", "closed", "unavailable" oder "missing"
+  _contact(id) {
+    const s = this._state(id);
+    if (!s) return "missing";
+    if (s.state === "on") return "open";
+    if (s.state === "off") return "closed";
+    return "unavailable";
+  }
+
+  // Fensterzustand des Raums: offen, sobald ein Kontakt offen meldet; null ohne Kontakte
+  _roomWindow(room) {
+    const ids = room.window_sensors || [];
+    if (!ids.length) return null;
+    const states = ids.map((id) => this._contact(id));
+    if (states.includes("open")) return "open";
+    if (states.includes("closed")) return "closed";
+    return "unavailable";
+  }
+
+  _windowIcon(state) {
+    const color = state === "open" ? "var(--state-climate-cool-color, #2b9af9)"
+      : state === "closed" ? "var(--secondary-text-color)" : "var(--error-color)";
+    return html`<ha-svg-icon style="color:${color}"
+      .path=${state === "open" ? mdiWindowOpenVariant : mdiWindowClosedVariant}></ha-svg-icon>`;
+  }
+
+  _windowText(state) {
+    return this._t(state === "open" ? "window_open" : state === "closed" ? "window_closed"
+      : state === "missing" ? "not_found" : "unavailable");
+  }
+
   _renderTile(room) {
     const target = this._target(room);
     const hw = this._roomHw(room);
     const st = this._rs(room);
     const manual = this._isManual(room);
+    const win = this._roomWindow(room);
     const inactive = hw.off || hw.none || !this._draft.enabled;
     const color = hw.unavailable ? "var(--error-color)" : inactive ? "var(--state-inactive-color, var(--disabled-color))"
       : hw.heating ? "var(--state-climate-heat-color, #ff8100)" : "var(--state-climate-idle-color, var(--secondary-text-color))";
@@ -880,6 +919,7 @@ class HeatingControlCard extends LitElement {
         <div class="tile-state">${this._fmtT(this._roomTemp(room))} · ${this._t("target_short", { temp: this._fmtT(target) })}</div>
         <div class="tile-sub">${this._roomSub(room)}</div>
       </div>
+      ${win ? html`<div class="tile-end" title=${this._windowText(win)} aria-label=${this._windowText(win)}>${this._windowIcon(win)}</div>` : nothing}
     </ha-card>`;
   }
 
@@ -1024,6 +1064,7 @@ class HeatingControlCard extends LitElement {
           : !manual && controllable ? html`<div class="secondary center">${this._t("plan_midnight", { profile })}</div>` : nothing}
       </ha-card>
       ${room.climate_entities.length ? this._renderThermostats(room) : nothing}
+      ${(room.window_sensors || []).length ? this._renderWindows(room) : nothing}
       </div><div class="col">${this._renderEditor(room)}</div></div>`;
   }
 
@@ -1041,6 +1082,21 @@ class HeatingControlCard extends LitElement {
           start: html`<ha-svg-icon style="color:${color}" .path=${s && s.state === "off" ? mdiRadiatorOff : mdiRadiator}></ha-svg-icon>`,
           headline: this._friendly(id),
           supporting: text,
+          onClick: () => this._moreInfo(id),
+        });
+      })}</div>
+    </ha-card>`;
+  }
+
+  _renderWindows(room) {
+    return html`<ha-card .header=${this._t("window")}>
+      <div class="list">${room.window_sensors.map((id) => {
+        const c = this._contact(id);
+        return this._row({
+          start: this._windowIcon(c),
+          headline: this._friendly(id),
+          supporting: this._t(c === "open" ? "contact_open" : c === "closed" ? "contact_closed"
+            : c === "missing" ? "not_found" : "unavailable"),
           onClick: () => this._moreInfo(id),
         });
       })}</div>
@@ -1544,6 +1600,7 @@ class HeatingControlCard extends LitElement {
       color: var(--text-primary-color, #fff); }
     .badge ha-svg-icon { --mdc-icon-size: 12px; }
     .tile-info { min-width: 0; flex: 1; }
+    .tile-end { flex: none; display: flex; align-items: center; }
     .tile-name { font-size: var(--ha-font-size-m, 14px); font-weight: var(--ha-font-weight-medium, 500); line-height: 20px;
       overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .tile-state, .tile-sub { font-size: var(--ha-font-size-s, 12px); line-height: 16px; color: var(--primary-text-color);
