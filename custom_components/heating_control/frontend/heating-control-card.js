@@ -910,7 +910,7 @@ class HeatingControlCard extends LitElement {
     if (hw.unavailable) badge = html`<span class="badge" style="--badge-color:var(--error-color)">${this._icon(mdiAlertCircle)}</span>`;
     else if (st.window_open) badge = html`<span class="badge" style="--badge-color:var(--state-climate-cool-color, #2b9af9)">${this._icon(mdiWindowOpenVariant)}</span>`;
     else if (manual) badge = html`<span class="badge" style="--badge-color:var(--primary-color)">${this._icon(mdiHandBackRight)}</span>`;
-    return html`<ha-card class="tile ${inactive ? "inactive" : ""}" style="--tile-color:${color}"
+    return html`<ha-card class="tile ${inactive ? "inactive" : ""} ${win ? "has-win" : ""}" style="--tile-color:${color}"
         @click=${() => this._openRoom(room.id)} tabindex="0" role="button"
         @keydown=${(e) => (e.key === "Enter" || e.key === " ") && this._openRoom(room.id)}>
       <div class="tile-icon">${this._icon(hw.off ? mdiRadiatorOff : mdiRadiator)}${badge}</div>
@@ -1589,7 +1589,7 @@ class HeatingControlCard extends LitElement {
 
     /* Raumkacheln im Stil der HA-Kachelkarte */
     .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--hc-gap, 16px); }
-    .tile { display: flex; align-items: center; gap: 12px; padding: 12px; cursor: pointer; min-width: 0; }
+    .tile { position: relative; display: flex; align-items: center; gap: 12px; padding: 12px; cursor: pointer; min-width: 0; }
     .tile:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
     .tile-icon { position: relative; flex: none; width: 40px; height: 40px; border-radius: 50%;
       display: flex; align-items: center; justify-content: center; color: var(--tile-color);
@@ -1600,7 +1600,10 @@ class HeatingControlCard extends LitElement {
       color: var(--text-primary-color, #fff); }
     .badge ha-svg-icon { --mdc-icon-size: 12px; }
     .tile-info { min-width: 0; flex: 1; }
-    .tile-end { flex: none; display: flex; align-items: center; }
+    /* Fenster-Symbol rechts oben, damit alle Kacheln gleich hoch bleiben */
+    .tile-end { position: absolute; top: 12px; right: 12px; display: flex; color: var(--secondary-text-color); }
+    .tile-end ha-svg-icon { --mdc-icon-size: 20px; }
+    .tile.has-win .tile-info { padding-right: 20px; }
     .tile-name { font-size: var(--ha-font-size-m, 14px); font-weight: var(--ha-font-weight-medium, 500); line-height: 20px;
       overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .tile-state, .tile-sub { font-size: var(--ha-font-size-s, 12px); line-height: 16px; color: var(--primary-text-color);
