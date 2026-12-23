@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from homeassistant.core import HomeAssistant, ServiceCall
@@ -41,6 +43,8 @@ class FakeDevices:
         self.hass = hass
         self.calls: list[tuple[str, str, dict]] = []
         self.drop_next = 0  # simuliert verlorene Zigbee-Befehle
+        # simuliert langsame Zigbee-Antworten: der nächste Befehl an das Gerät wartet darauf
+        self.hold: dict[str, asyncio.Event] = {}
 
         async def set_temperature(call: ServiceCall) -> None:
             for entity_id in _ids(call):
@@ -48,6 +52,8 @@ class FakeDevices:
                 if self.drop_next > 0:
                     self.drop_next -= 1
                     continue
+                if hold := self.hold.pop(entity_id, None):
+                    await hold.wait()
                 state = hass.states.get(entity_id)
                 attrs = dict(state.attributes)
                 attrs["temperature"] = call.data["temperature"]

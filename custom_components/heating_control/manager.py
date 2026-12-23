@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime, timedelta
 import logging
 from typing import Any
@@ -92,6 +93,15 @@ class HeatingControlManager:
         self._verify: dict[str, Any] = {}
         # Von uns an ein TRV gesendete Sollwerte (zur Erkennung des Echos)
         self._trv_sent: dict[str, list[tuple[float, datetime]]] = {}
+        # Dieselben Werte ohne Verbrauch durch das Echo: daran erkennt die Nachkontrolle
+        # einen überholten eigenen Befehl
+        self._commands: dict[str, list[tuple[float, datetime]]] = {}
+        # Befehle, auf deren Abschluss gerade gewartet wird (Zigbee kann lange brauchen)
+        self._inflight: dict[str, list[float]] = {}
+        # Jüngster Sendedurchlauf je Raum; ältere brechen ab, statt alte Werte zu senden
+        self._runs: dict[str, int] = {}
+        self._run_counter = 0
+        self._stopped = False
         # Wartende Übertragung eines am TRV gedrehten Sollwerts pro Raum
         self._sync_pending: dict[str, Any] = {}
         # Fenster: Räume im Fenstermodus, gerade laufende Verzögerungen, und Räume, in denen
@@ -131,6 +141,8 @@ class HeatingControlManager:
             )
 
     async def async_stop(self) -> None:
+        self._stopped = True
+        self._runs.clear()
         for unsub in self._unsubs + self._room_unsubs:
             unsub()
         self._unsubs.clear()
@@ -356,7 +368,14 @@ class HeatingControlManager:
         cancel_window = self._window_timers.pop(room_id, None)
         if cancel_window:
             cancel_window()
-        for store in (self._block, self._target, self._manual, self._wall_expect, self._ext_sent):
+        for store in (
+            self._block,
+            self._target,
+            self._manual,
+            self._wall_expect,
+            self._ext_sent,
+            self._runs,
+        ):
             store.pop(room_id, None)
         cancel = self._verify.pop(room_id, None)
         if cancel:
@@ -420,11 +439,18 @@ class HeatingControlManager:
             # Offene Fenster vor dem Anwenden des Plans erkennen (z. B. nach einem Neustart)
             await self._async_sync_windows()
             await self._async_ensure_trv_detection(force=True)
-        now = dt_util.now()
-        minutes = now.hour * 60 + now.minute
-        day_type = self.today_day_type()
         changed = False
-        for room in self.config["rooms"]:
+        for room_id in [r["id"] for r in self.config["rooms"]]:
+            # Das Senden kann lange dauern. Profil, Uhrzeit und Pläne deshalb je Raum neu
+            # lesen, sonst bekämen die hinteren Räume einen inzwischen überholten Wert.
+            if self._stopped or not self.config["enabled"]:
+                break
+            room = self.room(room_id)
+            if room is None:
+                continue
+            now = dt_util.now()
+            minutes = now.hour * 60 + now.minute
+            day_type = self.today_day_type()
             points = room_schedule(room, day_type)
             if not points:
                 continue
@@ -461,6 +487,31 @@ class HeatingControlManager:
         room_id = room["id"]
         if room_id in self._window_open:
             return  # Fenster offen: erst beim Schließen wieder senden
+        await self._async_send_room(room, temp, include_wall, skip)
+
+    def _begin_run(self, room_id: str) -> int:
+        """Neuer Sollwert für den Raum: laufendes Senden und alte Nachkontrolle sind überholt."""
+        self._run_counter += 1
+        self._runs[room_id] = self._run_counter
+        cancel = self._verify.pop(room_id, None)
+        if cancel:
+            cancel()
+        return self._run_counter
+
+    async def _async_send_room(
+        self,
+        room: dict[str, Any],
+        temp: float,
+        include_wall: bool = False,
+        skip: str | None = None,
+    ) -> None:
+        """Sollwert an alle Thermostate des Raums senden, bis ein neuerer Sollwert kommt."""
+        room_id = room["id"]
+        run = self._begin_run(room_id)
+
+        def is_current() -> bool:
+            return self._runs.get(room_id) == run
+
         self._target[room_id] = temp
         before: dict[str, Any] = {}
         for entity_id in room["climate_entities"]:
@@ -468,14 +519,20 @@ class HeatingControlManager:
                 continue  # an diesem TRV wurde gerade gedreht, nicht dazwischenfunken
             state = self.hass.states.get(entity_id)
             before[entity_id] = state.attributes.get("temperature") if state else None
-            await self._async_set_climate(entity_id, temp)
+            await self._async_set_climate(entity_id, temp, is_current)
+            if not is_current():
+                return
         wall = room.get("wall_thermostat")
         if include_wall and wall:
             self._wall_expect[room_id] = (temp, dt_util.utcnow())
-            await self._async_set_climate(wall, temp)
-        self._schedule_verify(room_id, temp, before, VERIFY_RETRIES)
+            await self._async_set_climate(wall, temp, is_current)
+            if not is_current():
+                return
+        self._schedule_verify(room_id, before, VERIFY_RETRIES, is_current)
 
-    async def _async_set_climate(self, entity_id: str, temp: float) -> bool:
+    async def _async_set_climate(
+        self, entity_id: str, temp: float, is_current: Callable[[], bool]
+    ) -> bool:
         state = self.hass.states.get(entity_id)
         if state is None or state.state in _BAD_STATES:
             _LOGGER.debug("%s nicht erreichbar, Sollwert %.1f später", entity_id, temp)
@@ -497,15 +554,23 @@ class HeatingControlManager:
                     {"entity_id": entity_id, "hvac_mode": HVACMode.HEAT},
                     blocking=True,
                 )
-            if _as_float(attrs.get("temperature")) == value:
+                if not is_current():
+                    return False
+            # Ist noch ein anderer Wert unterwegs, sagt der gemeldete Wert nichts aus
+            pending = self._inflight.setdefault(entity_id, [])
+            if _as_float(attrs.get("temperature")) == value and all(v == value for v in pending):
                 return True
             self._note_sent(entity_id, value)
-            await self.hass.services.async_call(
-                "climate",
-                "set_temperature",
-                {"entity_id": entity_id, "temperature": value},
-                blocking=True,
-            )
+            pending.append(value)
+            try:
+                await self.hass.services.async_call(
+                    "climate",
+                    "set_temperature",
+                    {"entity_id": entity_id, "temperature": value},
+                    blocking=True,
+                )
+            finally:
+                pending.remove(value)
         except (HomeAssistantError, ValueError) as err:
             _LOGGER.warning("Sollwert für %s konnte nicht gesetzt werden: %s", entity_id, err)
             return False
@@ -513,13 +578,14 @@ class HeatingControlManager:
 
     def _note_sent(self, entity_id: str, value: float) -> None:
         now = dt_util.utcnow()
-        sent = [
-            item
-            for item in self._trv_sent.get(entity_id, [])
-            if (now - item[1]).total_seconds() < TRV_ECHO_WINDOW_S
-        ]
-        sent.append((value, now))
-        self._trv_sent[entity_id] = sent[-10:]
+        for store in (self._trv_sent, self._commands):
+            sent = [
+                item
+                for item in store.get(entity_id, [])
+                if (now - item[1]).total_seconds() < TRV_ECHO_WINDOW_S
+            ]
+            sent.append((value, now))
+            store[entity_id] = sent[-10:]
 
     def _consume_echo(self, entity_id: str, value: float) -> bool:
         """True, wenn der gemeldete Sollwert ein Echo eines eigenen Befehls ist.
@@ -536,33 +602,44 @@ class HeatingControlManager:
         return False
 
     def _schedule_verify(
-        self, room_id: str, temp: float, before: dict[str, Any], retries: int
+        self,
+        room_id: str,
+        before: dict[str, Any],
+        retries: int,
+        is_current: Callable[[], bool],
     ) -> None:
-        cancel = self._verify.pop(room_id, None)
-        if cancel:
-            cancel()
+        """Nach einer Pause prüfen, ob die Thermostate den aktuellen Raum-Sollwert haben."""
         if retries <= 0:
             return
 
         async def _check(_now: datetime) -> None:
             self._verify.pop(room_id, None)
             room = self.room(room_id)
-            if room is None or self._target.get(room_id) != temp or not self.config["enabled"]:
+            temp = self._target.get(room_id)
+            if room is None or temp is None or not is_current() or not self.config["enabled"]:
                 return
+            resent = False
             for entity_id in room["climate_entities"]:
                 state = self.hass.states.get(entity_id)
                 if state is None or state.state == HVACMode.OFF:
                     continue
                 current = _as_float(state.attributes.get("temperature"))
-                # Nur nachsenden, wenn der Befehl offenbar verloren ging: der Wert steht
-                # noch auf dem alten Stand bzw. das Gerät war nicht erreichbar.
+                if current is not None and abs(current - temp) < 0.26:
+                    continue
+                # Nur nachsenden, wenn der Befehl offenbar verloren ging: der Wert steht noch
+                # auf dem alten Stand, stammt aus einem überholten eigenen Befehl, oder das
+                # Gerät war nicht erreichbar.
                 # Eine manuelle Änderung am Thermostat wird nicht überschrieben.
-                if state.state in _BAD_STATES or current == _as_float(before.get(entity_id)):
-                    if current is not None and abs(current - temp) < 0.26:
-                        continue
+                outdated = [_as_float(before.get(entity_id))]
+                outdated += [value for value, _ in self._commands.get(entity_id, [])]
+                if state.state in _BAD_STATES or current in outdated:
                     _LOGGER.debug("Sende Sollwert %.1f erneut an %s", temp, entity_id)
-                    await self._async_set_climate(entity_id, temp)
-                    self._schedule_verify(room_id, temp, before, retries - 1)
+                    await self._async_set_climate(entity_id, temp, is_current)
+                    if not is_current():
+                        return
+                    resent = True
+            if resent:
+                self._schedule_verify(room_id, before, retries - 1, is_current)
 
         self._verify[room_id] = async_call_later(self.hass, VERIFY_DELAY_S, _check)
 
@@ -673,6 +750,7 @@ class HeatingControlManager:
             "source": entity_id,
         }
         self._target[room_id] = new_temp
+        self._begin_run(room_id)  # noch laufendes Senden darf die Drehung nicht überschreiben
         self._cancel_sync(room_id)
 
         async def _sync(_now: datetime) -> None:
@@ -782,14 +860,7 @@ class HeatingControlManager:
         if is_open:
             self._window_open.add(room_id)
             self._cancel_sync(room_id)
-            temp = float(self.config["window_temp"])
-            self._target[room_id] = temp
-            before: dict[str, Any] = {}
-            for entity_id in room["climate_entities"]:
-                state = self.hass.states.get(entity_id)
-                before[entity_id] = state.attributes.get("temperature") if state else None
-                await self._async_set_climate(entity_id, temp)
-            self._schedule_verify(room_id, temp, before, VERIFY_RETRIES)
+            await self._async_send_room(room, float(self.config["window_temp"]))
         else:
             self._window_open.discard(room_id)
             temp = self._intended_temp(room)
