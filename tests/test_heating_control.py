@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import date, timedelta
 
 import pytest
@@ -1183,3 +1184,105 @@ async def test_room_heating_binary_sensor(hass, freezer, fake):
     hass.states.async_set("climate.trv_wz2", "unavailable", {})
     await hass.async_block_till_done()
     assert hass.states.get("binary_sensor.heating_control_wohnzimmer_heizt").state == "off"
+
+
+# ---------------------------------------------------------------- überholte Durchläufe
+
+
+def flat(**temps):
+    """Pläne mit einem einzigen Wert je Profil."""
+    return {day_type: [{"time": "00:00", "temp": temp}] for day_type, temp in temps.items()}
+
+
+async def spin():
+    """Laufende Aufgaben weiterlaufen lassen, ohne auf hängende Befehle zu warten."""
+    for _ in range(20):
+        await asyncio.sleep(0)
+
+
+def target(hass, entity_id):
+    return hass.states.get(entity_id).attributes["temperature"]
+
+
+async def setup_switching(hass, freezer, fake):
+    for entity_id in (*TWO_TRVS, "climate.kueche"):
+        fake.add_climate(entity_id)
+    entry = await setup(
+        hass,
+        freezer,
+        [
+            room(climate_entities=TWO_TRVS, schedules=flat(buero=22, abwesend=16)),
+            room(
+                id="kueche",
+                name="Küche",
+                climate_entities=["climate.kueche"],
+                schedules=flat(buero=18, abwesend=16),
+            ),
+        ],
+    )
+    return entry.runtime_data
+
+
+async def test_quick_profile_switch_drops_outdated_run(hass, freezer, fake):
+    """Normal → Abwesend → Normal → Abwesend, der Befehl für „Normal“ hängt am linken TRV."""
+    manager = await setup_switching(hass, freezer, fake)
+    await manager.async_set_today("abwesend")
+    fake.clear()
+
+    release = fake.hold["climate.wz_links"] = asyncio.Event()
+    outdated = hass.async_create_task(manager.async_set_today("buero"))
+    await spin()
+    assert fake.temps("climate.wz_links") == [22.0]
+    await manager.async_set_today("abwesend")
+    # Links meldet noch 16 °C, aber 22 °C sind unterwegs: 16 °C muss noch einmal raus
+    assert fake.temps("climate.wz_links") == [22.0, 16.0]
+
+    # Der alte Durchlauf kommt frei und darf nichts mehr senden
+    release.set()
+    await outdated
+    await hass.async_block_till_done()
+    assert 22.0 not in fake.temps("climate.wz_rechts")
+    assert 18.0 not in fake.temps("climate.kueche")
+
+    # Links hat die 22 °C verspätet übernommen: die Nachkontrolle stellt den Raum-Sollwert her
+    assert target(hass, "climate.wz_links") == 22.0
+    await tick(hass, freezer, "2026-12-07 05:31:35+01:00")
+    assert [target(hass, e) for e in TWO_TRVS] == [16.0, 16.0]
+    assert target(hass, "climate.kueche") == 16.0
+    sensor = hass.states.get("sensor.heating_control_wohnzimmer_sollwert")
+    assert sensor.state == "16.0"
+    assert sensor.attributes["manuell"] is None
+
+
+async def test_interrupted_switch_still_reaches_all_rooms(hass, freezer, fake):
+    """Wird nur ein Raum überholt (Karte), bekommen die übrigen Räume trotzdem das Profil."""
+    manager = await setup_switching(hass, freezer, fake)
+    fake.clear()
+    release = fake.hold["climate.wz_links"] = asyncio.Event()
+    running = hass.async_create_task(manager.async_set_today("abwesend"))
+    await spin()
+    await manager.async_set_manual("wohnzimmer", 20)
+    release.set()
+    await running
+    await hass.async_block_till_done()
+    assert fake.temps("climate.wz_rechts") == [20.0]
+    assert target(hass, "climate.kueche") == 16.0
+    await tick(hass, freezer, "2026-12-07 05:31:35+01:00")
+    assert [target(hass, e) for e in TWO_TRVS] == [20.0, 20.0]
+
+
+async def test_turned_trv_is_not_overwritten_by_running_switch(hass, freezer, fake):
+    """Während der Plan noch gesendet wird, dreht jemand am rechten TRV: die Drehung gilt."""
+    manager = await setup_switching(hass, freezer, fake)
+    fake.clear()
+    release = fake.hold["climate.wz_links"] = asyncio.Event()
+    running = hass.async_create_task(manager.async_set_today("abwesend"))
+    await spin()
+    turn(hass, "climate.wz_rechts", 24.0)
+    await spin()
+    release.set()
+    await running
+    await hass.async_block_till_done()
+    assert fake.temps("climate.wz_rechts") == []
+    await tick(hass, freezer, "2026-12-07 05:30:05+01:00")
+    assert [target(hass, e) for e in TWO_TRVS] == [24.0, 24.0]
